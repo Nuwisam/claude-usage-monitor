@@ -33,6 +33,9 @@ WORKING = "Working…"
 MODES = {"default": "ask", "acceptEdits": "edits", "bypassPermissions": "bypass",
          "dontAsk": "don't ask"}
 MODE_MAX = 10
+#: For a foot too narrow for the whole word. `Opus · medium · 917k` beside `auto` fits a
+#: 307 px tile to the pixel; a longer model does not.
+SHORT_EFFORT = {"medium": "med"}
 EARLIER = "Earlier"
 
 NO_DATA =["no local data", "the session registry cannot be read"]
@@ -86,11 +89,12 @@ class Tile:
     """One tile's words."""
 
     __slots__ = ("state", "title", "sub", "label", "clock", "box_tool", "box_text", "body",
-                 "agents", "commands", "model", "context", "full", "mode", "history")
+                 "agents", "commands", "model", "context", "full", "mode", "history",
+                 "effort")
 
     def __init__(self, state, title="", sub="", label="", clock="", box_tool="",
                  box_text="", body="", agents=(), commands=(), model="", context="",
-                 full=False, mode="", history=()):
+                 full=False, mode="", history=(), effort=""):
         self.state = state
         self.title = title
         self.sub = sub
@@ -105,6 +109,7 @@ class Tile:
         self.context = context
         self.full = full                    # the context is past the owner's threshold
         self.mode = mode
+        self.effort = effort
         self.history = tuple(history)       # (hh:mm, tool, detail), the newest last
 
 
@@ -131,7 +136,8 @@ def tile_of(s, now_ms, seconds=True, context_warn=0):
              model=s.model or "", context=fmt.tokens(s.context),
              full=bool(context_warn) and s.context is not None
              and s.context > context_warn,
-             mode=MODES.get(s.mode, clean(s.mode)[:MODE_MAX]))
+             mode=MODES.get(s.mode, clean(s.mode)[:MODE_MAX]),
+             effort=clean(s.effort)[:MODE_MAX])
     if s.state not in (S.COMPACTING, S.COMPACTED):
         t.history = tuple((fmt.hm_ms(at), clean(tool_label(tool)), clean(detail))
                           for at, tool, detail in s.history)
@@ -265,10 +271,8 @@ class TilesRenderer:
         y = y0 + L.EDGE + M.PAD_TOP
 
         f = draw.font(M.TITLE)
-        for line in draw.wrap_lines(t.title, f, room, M.TITLE_LINES):
-            self._line(d, left, y, M.TITLE_LINE, line, f, p.title)
-            y += M.TITLE_LINE
-        y += M.SUB_GAP
+        self._line(d, left, y, M.TITLE_LINE, draw.ellipsize(t.title, f, room), f, p.title)
+        y += M.TITLE_LINE + M.SUB_GAP
         f = draw.font(L.F_SUB)
         self._line(d, left, y, M.SUB_LINE, draw.ellipsize(t.sub, f, room), f, p.sub)
         y += M.SUB_LINE + M.GAP
@@ -304,7 +308,9 @@ class TilesRenderer:
         centre = (left + M.GLYPH_R, mid)
         if t.state == S.PERMISSION:
             draw.triangle(d, centre, M.GLYPH_R, p.glyph if state.lit else p.glyph_dim)
-        elif t.state in (S.QUESTION, S.PLAN):
+        elif t.state == S.PLAN:
+            draw.steps(d, centre, M.GLYPH_R, p.glyph)
+        elif t.state == S.QUESTION:
             f = draw.font(M.STATE[0] + 4)
             d.text((centre[0], draw.baseline_for_centre(f, "?", mid)), "?", font=f,
                    fill=p.glyph, anchor="ms")
@@ -322,7 +328,8 @@ class TilesRenderer:
         draw.text(d, (x, base), draw.ellipsize(t.label, f, room), f, p.state, anchor="ls")
 
     def _foot(self, d, at, M, t, p):
-        """The mode on the left; on the right the model, a dot and the tokens."""
+        """The mode on the left; on the right the model, the effort and the tokens, with
+        dots between. Short of room it is the model that gives way."""
         left, top, right = at
         f = draw.font(L.F_FOOT)
         base = draw.baseline_for_top(f, top, M.FOOT_LINE)
@@ -350,8 +357,11 @@ class TilesRenderer:
                       anchor="ls")
             chip += L.CHIP_GAP
         if t.model:
-            tail = " · " if t.context else ""
-            room = x - left - chip - draw.text_width(tail, f)
+            for effort in (t.effort, SHORT_EFFORT.get(t.effort, t.effort)):
+                tail = (" · " + effort if effort else "") + (" · " if t.context else "")
+                room = x - left - chip - draw.text_width(tail, f)
+                if draw.text_width(t.model, f) <= room:
+                    break
             if room > 0:
                 draw.text(d, (x, base), draw.ellipsize(t.model, f, room) + tail, f, p.foot,
                           anchor="rs")

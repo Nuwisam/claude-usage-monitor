@@ -497,47 +497,65 @@ version: with the network down the bands say so and the tiles go on.
 
 | part | what it is |
 |---|---|
-| title | the tab's own name, two lines on a full tile, one on a half |
-| project · branch | a harness worktree goes by the name of its repository |
-| state | a mark, a word and a timer — below |
-| box | the tool in progress and what it was asked: a command, a file, a pattern |
-| agents | one row per unfinished agent: what it was sent to do and, on the right, the tool it is using now; nothing on the right while it thinks |
-| background | with no agents to list: one row per command or monitor running in the background and, on the right, for how long, in minutes. The session's own only, not an agent's |
-| text | the question that was asked, or the last thing Claude said; after a compaction, the tokens before and after |
-| earlier calls | on a full tile, in whatever room is left: the session's last calls, the newest last and each with its hour. Across turns, because an agent's end and a message from another session start a turn each. On a permission they replace `Answer in VS Code.` |
-| foot | the permission mode on the left, the model's family and the tokens in the window on the right |
+| title | the tab's own name, on one line |
+| project · branch | a harness worktree goes by the name of its repository; a detached checkout is on no branch and shows none |
+| state | a mark, a word and a timer — [below](#the-states) |
+| box | the call in progress: the tool and its command, file or pattern |
+| agents | a row per unfinished agent: what it was sent to do, and the tool it uses now |
+| background | a row per command or monitor left running, and for how long |
+| text | the question, or the last thing Claude said; after a compaction, the tokens before and after |
+| earlier calls | the session's last calls with their hour, the newest last |
+| foot | the permission mode; the model's family, the effort and the tokens in the window |
 
-The mode is the one of the last **prompt**, because that is where it is written. An approved
-plan goes back to the mode before it; cycling the mode by hand shows with the next prompt.
+- **A field that is not known is left out** — rule 4 of `AGENTS.md`. There is no percentage
+  of the context at all: the size of the window is written down nowhere on this machine.
+- **A call is cut down to what tells it apart**: a command starts where it does something,
+  a file goes by its name. One that asks for permission is always whole.
+- **Agents come before the background rows**, which stand only when there are no agents,
+  and are the session's own, not an agent's. An agent with no tool named is thinking.
+- **The earlier calls fill what room is left**, on full tiles only. They run across turns,
+  because an agent's end and a message from another session start a turn each. On a
+  permission they replace `Answer in VS Code.`
+- **The mode is the last prompt's**, because that is where it is written. An approved plan
+  goes back to the mode before it; cycling the mode by hand shows with the next prompt.
 
-There is no percentage of the context: the size of the window is written down nowhere on
-this machine. A field that is not known is **left out** — rule 4 of `AGENTS.md`.
+### The states
 
-**The states, decided in this order** (`sessions.decide`):
+Decided from the top (`sessions.decide`):
 
-1. **Somebody is waited for** — the probe holds a block for the session, or the harness's
-   own status is `waiting`. `Asks permission` (a triangle that blinks once a second),
-   `Question`, `Plan to approve`. Of several blocks the loudest wins, then the oldest.
-2. **`Compacting…`** — a command left the prompt queue and no record followed for 2 s. That
-   is all a running `/compact` leaves on disk, and nothing else leaves it: over 1590
-   measured, every other prompt was followed within a second.
-3. **`Waiting for agents`** — there are unfinished agents and the session does nothing
-   but wait: it is idle, its turn is over, or every call it has open is an `Agent`.
-4. **Busy** — `Working…` with a call open, `Thinking…` while the model itself is at work,
-   `Waiting…` when the turn is over or the open calls only wait. The last needs the
-   transcript: the registry says busy for as long as anything runs in the background.
-5. **`Compacted`** — the conversation was compacted and nothing was asked since.
-6. **`Your turn`** — everything else, with how long ago. A command still running in the
-   background does not change it: the registry says idle, and a dev server runs all day.
+| # | on the tile | when |
+|---|---|---|
+| 1 | `Asks permission`, `Question`, `Plan to approve` | the probe holds a block for the session, or the harness's own status is `waiting` |
+| 2 | `Compacting…` | a command left the prompt queue and no record followed for 2 s |
+| 3 | `Waiting for agents` | agents are unfinished and the session only waits: idle, its turn over, or every open call an `Agent` |
+| 4 | `Waiting…` | busy, but the turn is over or the open calls only wait |
+| 5 | `Working…` | busy, with a call open |
+| 6 | `Thinking…` | busy, with none: the model itself is at work |
+| 7 | `Compacted` | the conversation was compacted and nothing was asked since |
+| 8 | `Your turn` | everything else, with how long ago |
 
-**Sizes go by number alone.** There are twelve slots, a full tile takes two. Up to six
-tabs, all are full and share the width equally (a wider tile is the same tile with more
-air); from seven there are six columns, and to twelve the `12 - n` **oldest** stay full
-and the rest are halves; beyond twelve, eleven halves and a slot that counts the rest. A state never
-changes a size, so a tile is where the eye left it: the board moves when a tab is opened
-or closed and at no other time. What gets counted instead of drawn is finished tabs first
-(the longest silent ahead), then working ones; a tab that waits for a person goes last,
-and the count says `+N idle` only when every one of them is.
+- **Of several blocks** the loudest wins, then the oldest. The permission's triangle blinks
+  once a second.
+- **`Waiting…` needs the transcript**: the registry says busy for as long as a background
+  agent runs.
+- **A command in the background does not hold back `Your turn`**: the registry says idle,
+  and a dev server runs all day.
+- **`Compacting…` is read from silence.** A running `/compact` leaves nothing else on disk,
+  and nothing else is followed by silence: of some 1590 prompts measured, every other one
+  was followed by a record within a second.
+
+### Sizes and order
+
+| tabs | full tiles | halves | |
+|---|---|---|---|
+| 1–6 | all | – | share the width equally; a wider tile is the same tile with more air |
+| 7–12 | the `12 - n` oldest | the rest | six columns |
+| 13 and more | – | 11 | the twelfth slot counts the rest |
+
+**A state never changes a size**, so a tile is where the eye left it: the board moves when
+a tab is opened or closed and at no other time. Counted instead of drawn are finished tabs
+first (the longest silent ahead), then working ones; a tab that waits for a person goes
+last. The count says `+N idle` only when every one of them is.
 
 **The order is the order the tabs were opened in**, `startedAt` of the process behind
 each. After a restart of VS Code it is the order they were restored in. Dragging a tab
@@ -547,15 +565,18 @@ along the editor's bar changes nothing here.
 
 | what | where | note |
 |---|---|---|
-| which tabs, since when, the name, busy / idle / waiting | `~/.claude/sessions/<pid>.json` (`$CLAUDE_CONFIG_DIR` when set) | rewritten in place, so a read can land in the middle: the last good value stands for 10 s |
-| the tool in progress, last text, model, tokens, branch | the **tail** of `projects/<slug>/<session>.jsonl` | appended live, a record per content block |
-| agents | `<session>/subagents/agent-<id>.meta.json` and the tail of `agent-<id>.jsonl` | one level down for a workflow's |
-| what is waited for | `%LOCALAPPDATA%\claude-usage-monitor\session-status\` | the probe's entries; without a probe the registry's `waiting` is enough |
+| which tabs, since when, the name, the status | `sessions/<pid>.json` | rewritten in place |
+| calls, text, mode, model, effort, tokens, branch | the **tail** of `projects/<slug>/<session>.jsonl` | appended live, a record per block |
+| agents | `<session>/subagents/agent-<id>.meta.json`, the tail of `agent-<id>.jsonl` | one level down for a workflow's |
+| what is waited for | `%LOCALAPPDATA%\claude-usage-monitor\session-status\` | the probe's entries |
 
-None of it but the last is documented. Read once a second by a thread of its own
-(`sessions.Watcher`), 8–18 ms a pass with ten tabs open; the first pass, which reads the
-tails, ~0.4 s: it goes back 8 MiB in each, because a background command is announced once,
-at its start.
+The first three are under `~/.claude` (`$CLAUDE_CONFIG_DIR` when set), and none of them is
+documented. A registry record caught in the middle of a rewrite keeps its last good value
+for 10 s. Without a probe the registry's own `waiting` is enough.
+
+A thread of its own reads once a second (`sessions.Watcher`), 8–18 ms a pass with ten tabs
+open. The first pass takes ~0.4 s: it goes back 8 MiB in every transcript, because a
+background command is announced once, at its start.
 
 **What counts as an open tab** — every condition at once (`sessions.is_open_tab`):
 
@@ -569,16 +590,21 @@ at its start.
   parent older than its child;
 - it is at least `min_age_sec` old.
 
-**When an agent is over** — any of these (`sessions.AgentReader`): its meta says
-`finished` or `stoppedByUser`; the session's own transcript carries its end signal; it
-ran in the foreground and its caller has the result (that is all an Esc leaves behind) or
-is over itself; its
-transcript was there and is gone; it has been silent since before the tab's process
-started; it has been silent for `agent_stale_min`. The last two are the safety net: a
-killed session leaves agents that never report anything, and a tile must not wait for
-them for ever. A record without a description is a helper the harness runs for itself and
-is not listed. Agents keep the order of their **transcripts** — a meta file is replaced
-when its agent ends, so its own creation time is the last thing that happened.
+**When an agent is over** — any one of these (`sessions.AgentReader`):
+
+- its meta says `finished` or `stoppedByUser`;
+- the session's own transcript carries its end signal;
+- it ran in the foreground and its caller has the result (that is all an Esc leaves
+  behind), or is over itself;
+- its transcript was there and is gone;
+- it has been silent since before the tab's process started;
+- it has been silent for `agent_stale_min`.
+
+The last two are the safety net: a killed session leaves agents that never report
+anything, and a tile must not wait for them for ever. A record without a description is a
+helper the harness runs for itself and is not listed. Agents keep the order of their
+**transcripts** — a meta file is replaced when its agent ends, so its own creation time is
+the last thing that happened.
 
 **Nobody is stood in the way of.** Files are opened with every sharing flag, read and
 closed, and nothing is opened that did not change since (`winlocal.open_shared` has the
@@ -593,10 +619,12 @@ measurement: what such a handle permits and the one thing it does not).
 | `no local data` | the registry cannot be read, or the reader has not answered for 10 s |
 | `STOPPED` with a date | Stop or Quit from the tray; never a board with stopped timers |
 
-Known gaps: a block can outlive a denial or an Esc, because no hook fires on either; the
-tile and the alert card read the same entry and are wrong together. An **automatic**
-compaction happens inside a turn and leaves nothing on disk until it is over, so its tile
-says `Thinking…`.
+**Known gaps:**
+
+- a block can outlive a denial or an Esc, because no hook fires on either. The tile and the
+  alert card read the same entry and are wrong together;
+- an **automatic** compaction happens inside a turn and leaves nothing on disk until it is
+  over, so its tile says `Thinking…`.
 
 ## Refreshing
 
@@ -681,7 +709,7 @@ that is at most one frame per tile per minute and not one a minute for all.
   it looks identical to "you stopped working".
 - **A session tile leaves out what it does not know.** No zero, no dash, no
   placeholder: no model, no tokens, no branch means no string there.
-- **The marks on the tiles are vectors** (triangle, star, ring of dots), like every
+- **The marks on the tiles are vectors** (triangle, list, star, ring of dots), like every
   other icon here: the faces the panel draws with have no `◌` or `├` worth drawing.
 - **Every colour on a tile is mixed for that tile's background** (`theme.TilePalette`).
   The same percentage over two backgrounds is two colours, and there are four
@@ -819,17 +847,45 @@ overwritten when it is updated.
 {
   "stream_url": "https://usage.example.org/claude-usage/api/stream",
   "stream_token": "<the STREAM_TOKENS entry labeled panel>",
-  "account_1": {"key": "<account uuid>:<org uuid>", "name": "you@example.org"},
-  "account_2": {"key": "<account uuid>:<org uuid>", "name": "billing@example.org"},
+  "account_1": {
+    "key": "<account uuid>:<org uuid>",
+    "name": "you@example.org"
+  },
+  "account_2": {
+    "key": "<account uuid>:<org uuid>",
+    "name": "billing@example.org"
+  },
   "panels": [
-    {"backend": "ax206",        "port_path": "3.4", "brightness": 5},
-    {"backend": "turing-rev-a", "port_path": "8.4", "brightness": 40, "name": "right",
-     "rotate": 180},
-    {"backend": "turzx-usb",    "model": "9.2", "view": "sessions", "brightness": 85,
-     "name": "sessions", "rotate": 180}
+    {
+      "backend": "ax206",
+      "port_path": "3.4",
+      "brightness": 5
+    },
+    {
+      "backend": "turing-rev-a",
+      "name": "right",
+      "port_path": "8.4",
+      "brightness": 40,
+      "rotate": 180
+    },
+    {
+      "backend": "turzx-usb",
+      "name": "sessions",
+      "model": "9.2",
+      "view": "sessions",
+      "brightness": 85,
+      "rotate": 180
+    }
   ],
-  "sessions": {"seconds": true, "agent_stale_min": 30, "min_age_sec": 3,
-               "context_warn_tokens": 800000, "history_descriptions": true}
+  "sessions": {
+    "seconds": true,
+    "agent_stale_min": 30,
+    "min_age_sec": 3,
+    "context_warn_tokens": 800000,
+    "history_descriptions": true,
+    "short_commands": true,
+    "short_paths": true
+  }
 }
 ```
 
@@ -845,11 +901,19 @@ an unknown key inside it is an error like everywhere else.
 
 | key | default | what it does, and what it costs |
 |---|---|---|
-| `seconds` | `true` | ticking timers and the spinner: a frame a second while anything works. `false`: minute steps. Needs `tick_sec` of at most 1 |
-| `agent_stale_min` | `30` | after how many silent minutes an agent that never reported an end leaves its tile. At least 1. A judgement, not a measurement |
-| `min_age_sec` | `3` | how old a session has to be to become a tile. `0` for at once |
-| `context_warn_tokens` | `0` | above this many tokens the count in the foot turns to the accent, e.g. `800000`. `0` for never |
-| `history_descriptions` | `true` | the earlier calls show what a command was described as, where it was. `false`: the command itself. The call in progress and the one that asks for permission are always the command |
+| `seconds` | `true` | ticking timers and the spinner, a frame a second while anything works; `false` for minute steps |
+| `agent_stale_min` | `30` | after how many silent minutes an agent that never reported an end leaves its tile |
+| `min_age_sec` | `3` | how old a session has to be to become a tile; `0` for at once |
+| `context_warn_tokens` | `0` | above this many tokens the count turns to the accent; `0` for never |
+| `history_descriptions` | `true` | the earlier calls go by their descriptions; `false` for the commands |
+| `short_commands` | `true` | a command without its leading `cd`, `set -e` and assignments |
+| `short_paths` | `true` | Read, Write and Edit name the file without its path |
+
+- `seconds` needs `tick_sec` of at most 1; `agent_stale_min` is at least 1, and a
+  judgement, not a measurement.
+- The two `short_` keys apply to the box and to the earlier calls, and
+  `history_descriptions` to the earlier calls alone.
+- **A call that asks for permission is always shown whole**, whatever these say.
 
 **One program per screen.** A USB display's interface is claimed by whoever opens it:
 another program drawing on the same screen, even once at logon, either takes it from the
@@ -866,9 +930,9 @@ email look alike, so give each its own `name`.
 **added on top of the rotation the driver applies anyway** (`turing-rev-a` has
 its own 90°, so `180` gives 270°). Only **`0` or `180`** are allowed — a quarter
 turn would need a portrait layout, and the three that exist are all landscape
-(480×320, 1280×720 and 1920×462); changing the angle alone would give either scaling (this
-layout is hairline strokes, it would not survive that) or a payload whose length
-does not fit the rectangle. Omitted means `0`. To check without changing the file:
+(480×320, 1280×720 and 1920×462); changing the angle alone would give either
+scaling (this layout is hairline strokes, it would not survive that) or a payload
+whose length does not fit the rectangle. Omitted means `0`. To check without changing the file:
 `python -m panel --identify turing-rev-a#0 --rotate 180`.
 
 **Brightness is per screen, because the scales are not comparable**: `ax206` is

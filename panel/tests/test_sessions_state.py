@@ -4,7 +4,7 @@ import os
 
 import pytest
 
-from panel import sessions as S
+from panel import config as C, sessions as S
 
 NOW = 1_790_000_000.0
 AT = NOW * 1000.0
@@ -112,10 +112,10 @@ class Tail:
     def __init__(self, **kw):
         self.model, self.context, self.text, self.branch = None, None, "", None
         self.pending, self.ended, self.over_ms = {}, {}, None
-        self.compacted, self.taken_ms, self.mode = None, None, None
+        self.compacted, self.taken_ms, self.mode, self.effort = None, None, None, None
         self.__dict__.update(kw)
 
-    def history(self, cwd=None, described=True):
+    def history(self, cwd=None, look=None):
         return []
 
     def current(self):
@@ -141,16 +141,64 @@ def test_a_prompt_just_taken_is_not_the_wait_of_the_turn_before():
     assert S.build(record(), (), Tail(over_ms=AT, taken_ms=AT), ()).state == S.WORKING
 
 
-@pytest.mark.parametrize("described", [True, False])
-def test_the_setting_reaches_the_list_of_calls(described):
+def test_the_settings_reach_the_box_and_the_list_of_calls():
     asked = []
 
     class Asked(Tail):
-        def history(self, cwd=None, described=True):
-            asked.append(described)
+        def history(self, cwd=None, look=None):
+            asked.append(look)
             return []
-    S.build(record(), (), Asked(), (), None, described)
-    assert asked == [described]
+    look = S.look_of({"seconds": True, "short_commands": False})
+    assert look == S.Look(True, False, True)
+    tail = Asked(pending={"1": ("Bash", {"command": "cd /a && ls"})})
+    assert S.build(record(), (), tail, (), None, look).detail == "cd /a && ls"
+    assert asked == [look]
+    assert set(S.Look._fields) <= set(C.DEFAULTS["sessions"])
+
+
+@pytest.mark.parametrize("path,want", [
+    ("C:\\a\\b\\card.py", "card.py"), ("/a/b/card.py", "card.py"), ("card.py", "card.py"),
+    ("a/b/", "b"), ("/", "/")])
+def test_a_file_by_its_name(path, want):
+    call = ("Edit", {"file_path": path, "old_string": "x"})
+    assert S.gist_of(*call) == want
+    assert S.gist_of(*call, look=S.Look(short_paths=False)) == S.detail_of(*call)
+
+
+def test_a_file_that_asks_for_permission_keeps_its_path():
+    tail = Tail(pending={"1": ("Write", {"file_path": "/etc/hosts"})})
+    assert S.build(record(), (), tail, ()).detail == "hosts"
+    assert S.build(record(status="waiting"), (), tail, ()).detail == "/etc/hosts"
+
+
+@pytest.mark.parametrize("command,want", [
+    ("cd /a/b && pytest -q", "pytest -q"),
+    ('cd "/a b/c"; ls', "ls"),
+    ("cd /a\nmake\nmake test", "make make test"),
+    ('S="/a/b"; export X=1 && cd $S/c && python run.py', "python run.py"),
+    ("set -e; cd '/x' && go", "go"),
+    ("Set-Location -Path 'C:\\a'; git log", "git log"),
+    ("pytest -q && cd /a", "pytest -q && cd /a"),
+    ("X=1 pytest", "X=1 pytest"),               # no separator: it is part of the command
+    ("X=$(date); echo $X", "X=$(date); echo $X"),
+    ("cd /a && ", "cd /a &&"), ("cd /a", "cd /a"), ("", ""),
+    ('cd "/unclosed && ls', 'cd "/unclosed && ls'),
+    ("cdrom && ls", "cdrom && ls")])
+def test_a_command_without_what_it_starts_with(command, want):
+    assert S.gist_of("Bash", {"command": command}) == want
+
+
+def test_a_long_preamble_is_cheap():
+    assert S.gist_of("Bash", {"command": "cd " + "a" * 100000}).startswith("cd aaa")
+    assert S.gist_of("Bash", {"command": "A=1;" * 50000 + "x"})
+
+
+def test_the_gist_is_for_work_and_never_for_a_permission():
+    tail = Tail(pending={"1": ("Bash", {"command": "cd /etc && rm -rf x"})})
+    assert S.build(record(), (), tail, ()).detail == "rm -rf x"
+    assert S.build(record(status="waiting"), (), tail, ()).detail == "cd /etc && rm -rf x"
+    asks = block("permission", tool="Bash", detail="cd /etc && rm")
+    assert S.build(record(), [asks], tail, ()).detail == "cd /etc && rm -rf x"
 
 
 def test_a_detached_checkout_names_no_branch():

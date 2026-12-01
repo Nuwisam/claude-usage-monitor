@@ -58,8 +58,8 @@ you go looking for it.
   that led there and, when it is your turn, the last thing Claude said.
 - 🤖 **Its agents, one row each,** with what every one of them is at — or, with none, the commands
   left running in the background.
-- 🧠 **The mode, the model and the context,** in tokens. Past a threshold you choose, the count
-  lights up.
+- 🧠 **The mode, the model, its effort and the context,** in tokens. Past a threshold you choose,
+  the count lights up.
 - 🧱 **Always where you left it.** Tiles keep the order you opened the tabs in and move only when
   one is opened or closed. Up to six share the whole strip; twelve fit.
 
@@ -343,7 +343,7 @@ cd ../frontend && npm run typecheck
 cd ../panel && pytest
 ```
 
-464 backend tests and 1136 panel tests, including the normalizer and the write path, which run
+464 backend tests and 1174 panel tests, including the normalizer and the write path, which run
 against a **real payload** from a Max account (`backend/tests/fixtures/usage_max.json`), not an
 invented one. Billing amounts in the fixtures are rescaled; the percentages stayed
 original, so `spend.percent` still agrees with the `used/limit` pair beside it.

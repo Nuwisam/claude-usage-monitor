@@ -31,8 +31,8 @@ FIVE_AGENTS = (
 #: What a turn has behind it. `fmt` writes the hour in the machine's own zone, so the
 #: images show whichever hour that makes of NOW_MS.
 CALLS = tuple((ago(60 * (6 - i)), tool, detail) for i, (tool, detail) in enumerate((
-    ("Read", "package.json"), ("Grep", "openPort"), ("Edit", "src/alert/card.ts"),
-    ("Bash", "Run the alert tests"), ("Read", "src/alert/state.ts"),
+    ("Read", "package.json"), ("Grep", "openPort"), ("Edit", "card.ts"),
+    ("Bash", "Run the alert tests"), ("Read", "state.ts"),
     ("Bash", "Show what changed"))))
 
 _ORDER = [0]
@@ -87,7 +87,7 @@ def many_agents():
 
 def editing():
     return session("Panel hooks, writing the state", "panel-hooks", "feat/hooks", S.WORKING,
-                   141, tool="Edit", detail="hooks/state_writer.py", model="Opus",
+                   141, tool="Edit", detail="state_writer.py", model="Opus",
                    context=94000)
 
 
@@ -154,4 +154,5 @@ def snapshot(name):
         s.mode = ("plan" if s.state == S.PLAN else "default" if s.state == S.PERMISSION
                   else "acceptEdits" if i % 5 == 4 else "auto")
         s.history = CALLS
+        s.effort = ("xhigh", "medium", "high")[i % 3]
     return S.Snapshot(board, MONO)

@@ -300,6 +300,8 @@ def test_an_unknown_key_inside_the_section_is_named():
 @pytest.mark.parametrize("section,word", [
     ({"seconds": "false"}, "true or false"),
     ({"history_descriptions": 1}, "true or false"),
+    ({"short_commands": "yes"}, "true or false"),
+    ({"short_paths": None}, "true or false"),
     ({"agent_stale_min": "soon"}, "must be a number"),
     ({"agent_stale_min": 0}, ">= 1"),
     ({"agent_stale_min": True}, "must be a number"),

@@ -361,6 +361,15 @@ def dotted_ring(d, centre, radius, colour, dots=8):
         d.ellipse((x - r, y - r, x + r, y + r), fill=colour)
 
 
+def steps(d, centre, radius, colour):
+    """The plan mark: a list of three items. Whole pixels, so the rows come out alike."""
+    cx, cy = centre
+    w, pitch = radius - 1, int(round(radius * 0.64))
+    for dy in (-pitch, 0, pitch):
+        d.rectangle((cx - w, cy + dy - 1, cx - w + 2, cy + dy + 1), fill=colour)
+        d.rectangle((cx - w + 5, cy + dy - 1, cx + w, cy + dy + 1), fill=colour)
+
+
 def chevron(d, centre, radius, colour):
     """The mark in front of a background command: a shell's prompt."""
     cx, cy = centre
@@ -379,11 +388,12 @@ def mode_auto(d, at, size, colour):
 
 
 def mode_plan(d, at, size, colour):
-    """Two bars."""
+    """`steps` at the size of small letters: three rows of two pixels, the last one on
+    the baseline."""
     x, cy = at
-    h, w = 5, 3
-    for i in (3, size - 3 - w):
-        d.rectangle((x + i, cy - h, x + i + w - 1, cy + h), fill=colour)
+    for y in (cy - 4, cy, cy + 4):
+        d.rectangle((x, y, x + 1, y + 1), fill=colour)
+        d.rectangle((x + 4, y, x + size - 1, y + 1), fill=colour)
 
 
 MODE_ICONS = {"auto": mode_auto, "plan": mode_plan}

@@ -189,6 +189,46 @@ def detail_of(tool, tool_input, cwd=None):
     return ""
 
 
+_WORD = r"""(?:"[^"]*"|'[^']*'|[^\s;&|<>"'`()])+"""
+#: What a command starts with before it does anything: going somewhere, naming a value.
+#: Measured over 2595 commands too long for a tile: 57 % start like this.
+_PREAMBLE = re.compile(
+    r"\s*(?:(?:(?:cd|Set-Location)[ \t]+(?:-\w+[ \t]+)?|(?:export[ \t]+)?[A-Za-z_]\w*=)" + _WORD +
+    r"|set[ \t]+-\w+)[ \t]*(?:&&|;|\r?\n)")
+COMMAND_LOOK = 4000
+
+
+#: How much of a call is shown: the `sessions` keys of the same names.
+Look = collections.namedtuple("Look", "history_descriptions short_commands short_paths",
+                              defaults=(True, True, True))
+
+
+def look_of(settings):
+    return Look(**{k: settings[k] for k in Look._fields if k in settings})
+
+
+def gist_of(tool, tool_input, cwd=None, look=Look()):
+    """`detail_of`, cut down to what tells two calls apart: a command to where it starts
+    doing something, a file to its name.
+
+    Never for a permission: there the whole of it is what is agreed to, and a `cd` in
+    front changes what the rest means.
+    """
+    asked = tool_input if isinstance(tool_input, dict) else {}
+    command, path = asked.get("command"), asked.get("file_path")
+    if isinstance(command, str) and command.strip():
+        if look.short_commands:
+            rest = command[:COMMAND_LOOK]
+            hit = _PREAMBLE.match(rest)
+            while hit and rest[hit.end():].strip():
+                rest = rest[hit.end():]
+                hit = _PREAMBLE.match(rest)
+            return _line(rest)
+    elif look.short_paths and isinstance(path, str) and path.strip("\\/ "):
+        return _line(re.split(r"[\\/]", path.rstrip("\\/ "))[-1])
+    return detail_of(tool, asked, cwd)
+
+
 def _relative(path, cwd):
     """`path` as seen from `cwd`, or unchanged when it lies elsewhere. No disk access."""
     p, root = os.path.normpath(path), os.path.normpath(cwd)
@@ -340,6 +380,7 @@ class TranscriptTail:
 
     def _clear(self):
         self.model = None
+        self.effort = None
         self.context = None                 # tokens in the window, None = not known
         self.pending = collections.OrderedDict()    # tool_use id -> (name, input)
         self.text = ""                      # the last thing said this turn
@@ -448,10 +489,11 @@ class TranscriptTail:
             return
         self._spoke = True
         self.compacted = None
-        self.over_ms =(fmt.ms(fmt.parse_utc(rec.get("timestamp")))
+        self.over_ms = (fmt.ms(fmt.parse_utc(rec.get("timestamp")))
                         if msg.get("stop_reason") in _TURN_ENDS else None)
         if msg.get("model") and msg["model"] != "<synthetic>":
             self.model = msg["model"]
+            self.effort = rec["effort"] if isinstance(rec.get("effort"), str) else None
             usage = msg.get("usage")
             if isinstance(usage, dict):
                 # OVERWRITTEN, never summed: one message is several records and each of
@@ -509,18 +551,18 @@ class TranscriptTail:
             self._mode_before = self.mode
         self.mode = mode
 
-    def history(self, cwd=None, described=True):
+    def history(self, cwd=None, look=Look()):
         """[(ms, tool, detail)] of the calls the session has behind it, the newest last.
 
-        `described` puts a call's own description, where it has one, before its command:
-        a row holds a couple of words, and a command starts with `cd "/some/long/path`.
-        """
+        A call's own description, where it has one, comes before its command: a row holds
+        a couple of words."""
         done = [c for c in self._calls if c[0] not in self.pending]
         out = []
         for _, at, name, asked in done[-HISTORY_MAX:]:
             asked = asked if isinstance(asked, dict) else {}
-            out.append((at, name, (_line(asked.get("description")) if described else "")
-                        or detail_of(name, asked, cwd) or _remark(name, asked)))
+            said = _line(asked.get("description")) if look.history_descriptions else ""
+            out.append((at, name, said or gist_of(name, asked, cwd, look)
+                        or _remark(name, asked)))
         return out
 
     def _receipt(self, told, name, asked, rec):
@@ -845,12 +887,13 @@ class Session:
 
     __slots__ = ("id", "title", "project", "branch", "state", "since_ms", "tool",
                  "detail", "question", "text", "model", "context", "agents",
-                 "started_ms", "pid", "commands", "compacted", "mode", "history")
+                 "started_ms", "pid", "commands", "compacted", "mode", "history",
+                 "effort")
 
     def __init__(self, id="", title="", project="", branch=None, state=IDLE, since_ms=None,
                  tool=None, detail="", question="", text="", model=None, context=None,
                  agents=(), started_ms=0.0, pid=0, commands=(), compacted=None,
-                 mode=None, history=()):
+                 mode=None, history=(), effort=None):
         self.id = id
         self.title = title
         self.project = project
@@ -869,6 +912,7 @@ class Session:
         self.commands = tuple(commands)
         self.compacted = compacted          # (tokens before, after) of state COMPACTED
         self.mode = mode
+        self.effort = effort
         self.history = tuple(history)       # (ms, tool, detail), the newest last
 
 
@@ -905,7 +949,7 @@ def decide(status, status_ms, blocks, pending, agents, over_ms=None, compacting_
         return reason, status_ms, None
     if compacting_ms is not None:
         return COMPACTING, compacting_ms, None
-    over =over_ms is not None and not names
+    over = over_ms is not None and not names
     since = max(status_ms, over_ms) if over else status_ms
     if agents and (status != "busy" or over
                    or (names and all(n in _AGENT_TOOLS for n in names))):
@@ -919,7 +963,7 @@ def decide(status, status_ms, blocks, pending, agents, over_ms=None, compacting_
     return IDLE, status_ms, None
 
 
-def build(rec, blocks, tail, agents, now_ms=None, described=True):
+def build(rec, blocks, tail, agents, now_ms=None, look=Look()):
     """A Session out of everything known about one tab. `tail` may be None."""
     pending = list(tail.pending.values()) if tail is not None else []
     commands, compacting, compacted, over_ms = (), None, None, None
@@ -933,7 +977,8 @@ def build(rec, blocks, tail, agents, now_ms=None, described=True):
     state, since_ms, block = decide(rec.status, rec.status_ms, blocks, pending, agents,
                                     over_ms, compacting, compacted[0] if compacted else None)
     tool, tool_input = tail.current() if tail is not None else (None, None)
-    detail = detail_of(tool, tool_input, rec.cwd)
+    detail = (detail_of(tool, tool_input, rec.cwd) if state in BLOCKED
+              else gist_of(tool, tool_input, rec.cwd, look))
     question = ""
     if state in BLOCKED:
         if block is not None and block.tool:
@@ -966,7 +1011,8 @@ def build(rec, blocks, tail, agents, now_ms=None, described=True):
         agents=agents, started_ms=rec.started_ms, pid=rec.pid, commands=commands,
         compacted=compacted[1:] if state == COMPACTED else None,
         mode=tail.mode if tail is not None else None,
-        history=tail.history(rec.cwd, described) if tail is not None else ())
+        effort=tail.effort if tail is not None else None,
+        history=tail.history(rec.cwd, look) if tail is not None else ())
 
 
 # --- the watcher ---------------------------------------------------------------------
@@ -1062,7 +1108,7 @@ class Watcher(threading.Thread):
                                  self.settings["agent_stale_min"] * 60000.0,
                                  tail.answered)
         return build(rec, blocks, tail if there else None, agents, now_ms,
-                     self.settings.get("history_descriptions", True))
+                     look_of(self.settings))
 
     def _tail(self, rec):
         tail = self._tails.get(rec.session_id)

@@ -83,6 +83,18 @@ def test_model_context_text_and_branch(tmp_path):
     assert t.branch == "main"
 
 
+def test_the_effort_is_the_last_answers(tmp_path):
+    t, path = tail(tmp_path, assistant(text("a"), effort="xhigh"))
+    assert t.effort == "xhigh"
+    add(path, assistant(text("b"), model="<synthetic>"))
+    t.poll()
+    assert t.effort == "xhigh", "nobody's answer says nothing about it"
+    for odd in (None, 5, {}):
+        add(path, assistant(text("c"), effort=odd))
+        t.poll()
+        assert t.effort is None
+
+
 def test_usage_is_overwritten_and_never_summed(tmp_path):
     """One message is several records, each repeating the whole message's usage."""
     t, _ = tail(tmp_path, assistant(text("a")), assistant(call("1")), assistant(call("2")))
@@ -349,7 +361,9 @@ def test_a_call_behind_goes_by_its_description_or_by_its_command(tmp_path):
                                     call("3", "Read", file_path="a.py")),
                 result("1"), result("2"), result("3"))
     assert [h[2] for h in t.history()] == ["Run tests", "ls", "a.py"]
-    assert [h[2] for h in t.history(described=False)] == ["cd /x && pytest", "ls", "a.py"]
+    assert [h[2] for h in t.history(look=S.Look(history_descriptions=False))] == [
+        "pytest", "ls", "a.py"]
+    assert t.history(look=S.Look(False, False, False))[0][2] == "cd /x && pytest"
 
 
 @pytest.mark.parametrize("summary,want", [("The review is in", "The review is in"),
@@ -379,7 +393,7 @@ def test_what_a_call_without_the_usual_fields_goes_by(tmp_path, name, inp, want)
     t, _ = tail(tmp_path, assistant({"type": "tool_use", "id": "1", "name": name,
                                      "input": inp}), result("1"))
     assert t.history()[0][2] == want
-    assert t.history(described=False)[0][2] == want
+    assert t.history(look=S.Look(False, False, False))[0][2] == want
 
 
 def moded(mode):

@@ -143,6 +143,11 @@ DEFAULTS = {
         # and not the command itself. The call in progress and the one that asks for
         # permission are always shown as they are.
         "history_descriptions": True,
+        # A command is shown from where it does something, past the leading `cd` and
+        # assignments; a file by its name alone. In the box and among the earlier calls,
+        # and neither of them ever for a call that asks for permission.
+        "short_commands": True,
+        "short_paths": True,
     },
 }
 
@@ -415,7 +420,7 @@ class Config:
         if extra:
             problems.append("sessions: unknown keys %s; the allowed ones are: %s"
                             % (", ".join(sorted(extra)), ", ".join(sorted(known))))
-        for name in ("seconds", "history_descriptions"):
+        for name in ("seconds", "history_descriptions", "short_commands", "short_paths"):
             raw = section.get(name)
             if raw is not True and raw is not False:
                 # Read by truthiness, so `"false"` would mean ON — see `_flag`.

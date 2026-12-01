@@ -167,6 +167,7 @@ def longest(state, full):
         since_ms=NOW - 86400000 * 12, tool="mcp__server__" + "t" * 80, detail="d" * 400,
         question="Question " * 60, text="Sentence " * 120, model="Longfamilyname",
         context=1021000, compacted=(1021000, 1021000), mode="averylongmodename",
+        effort="averylongeffort",
         history=[(NOW, "mcp__server__" + "t" * 80, "d" * 400)] * 8,
         commands=[S.Command("b%d" % i, "Description " * 9, NOW - 86400000 * 12)
                   for i in range(40)],
@@ -283,6 +284,28 @@ def test_the_two_faces_of_a_compaction():
     assert words(S.COMPACTED, compacted=(None, 35544)).body == ""
 
 
+@pytest.mark.parametrize("count", [1, 6, 12])
+def test_a_title_is_one_line_however_long(monkeypatch, count):
+    seen = drawn_rows(monkeypatch, scenes.session("Word " * 80, "p", "b", S.IDLE, 5), count)
+    titles = [s for s in seen if s.startswith("Word")]
+    assert len(titles) == count and all(s.endswith("…") for s in titles)
+
+
+@pytest.mark.parametrize("count", [1, 12])
+def test_a_plan_and_a_question_do_not_share_a_mark(monkeypatch, count):
+    assert "?" not in drawn_rows(monkeypatch, scenes.plan(), count)
+    marks = []
+    for state in (S.PLAN, S.QUESTION):
+        img = render(tiles.TilesState([tiles.tile_of(
+            scenes.session("T", "p", "b", state, 5), NOW)] * count)).image
+        x0, y0, _, _ = L.boxes(count)[0][0]
+        M = L.Full if count <= 6 else L.Half
+        top = y0 + L.EDGE + M.PAD_TOP + M.TITLE_LINE + M.SUB_GAP + M.SUB_LINE + M.GAP
+        marks.append(img.crop((x0 + L.PAD_X, top, x0 + L.PAD_X + L.GLYPH_W,
+                               top + M.STATE_LINE)).tobytes())
+    assert marks[0] != marks[1]
+
+
 CALLS = [(NOW - 60000 * (9 - i), "Read", "file%d.py" % i) for i in range(8)]
 
 
@@ -360,6 +383,29 @@ def test_the_foot_is_mode_model_dot_tokens(monkeypatch, count):
     seen = drawn_rows(monkeypatch, scenes.session("T", "p", "b", S.IDLE, 5, model="Opus"),
                       count)
     assert "Opus" in seen, "no tokens, no dot"
+
+
+@pytest.mark.parametrize("count,model,effort,context,want", [
+    (12, "Opus", "xhigh", 917000, "Opus · xhigh · "),
+    (12, "Opus", "medium", 917000, "Opus · medium · "),
+    (12, "Sonnet", "medium", 1021000, "Sonnet · med · "),
+    (6, "Sonnet", "medium", 1021000, "Sonnet · med · "),
+    (3, "Sonnet", "medium", 1021000, "Sonnet · medium · "),
+    (12, "Opus", "high", None, "Opus · high"), (12, "Opus", None, 5000, "Opus · "),
+    (12, "Opus", "", None, "Opus")])
+def test_the_effort_stands_between_the_model_and_the_tokens(monkeypatch, count, model, effort,
+                                                            context, want):
+    seen = drawn_rows(monkeypatch, scenes.session(
+        "T", "p", "b", S.IDLE, 5, mode="auto", model=model, effort=effort,
+        context=context), count)
+    assert want in seen
+
+
+def test_short_of_room_the_model_gives_way(monkeypatch):
+    seen = drawn_rows(monkeypatch, scenes.session(
+        "T", "p", "b", S.IDLE, 5, mode="auto", model="Longfamilyname", effort="xhigh",
+        context=1021000), 12)
+    assert any(s.startswith("L") and s.endswith("… · xhigh · ") for s in seen)
 
 
 # -- what moves ----------------------------------------------------------------

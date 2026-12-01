@@ -54,7 +54,6 @@ class Full:
     PAD_TOP, PAD_BOTTOM, GAP = 14, 12, 10
     TITLE = 25
     TITLE_LINE = 29
-    TITLE_LINES = 2
     SUB_GAP, SUB_LINE = 3, 24
     STATE = (24, 22, 20)        # one size down before anything is truncated
     STATE_LINE = 34
@@ -76,7 +75,6 @@ class Half:
     PAD_TOP, PAD_BOTTOM, GAP = 8, 8, 5
     TITLE = 23
     TITLE_LINE = 28
-    TITLE_LINES = 1
     SUB_GAP, SUB_LINE = 1, 24
     STATE = (22, 20)
     STATE_LINE = 28
