@@ -11,7 +11,7 @@ switched off, the last known limit state stays on the glass.
 """
 import time
 
-from . import device, drivers, surface as surfaces
+from . import device, drivers, surface as surfaces, views
 from .drivers.base import DriverError
 from .log import get as log
 
@@ -51,15 +51,19 @@ class PanelLink:
         # not of a device: the app groups its panels by this before anything is opened,
         # and construction has to stay hardware-free. A driver with a fixed geometry
         # answers with its own size, one that takes what it is given answers with the
-        # configured canvas.
+        # configured canvas, and one with several models reads the selector.
+        self.view = spec.view
         try:
             self.canvas = tuple(drivers.get(spec.backend)
-                                .caps_for((cfg.width, cfg.height)).canvas)
+                                .caps_for((cfg.width, cfg.height), spec.selector).canvas)
         except DriverError:
-            # An unknown backend is validate()'s to report and ensure()'s to fail on,
-            # with backoff. Construction must not raise: run.pyw builds links out of a
-            # file it never validated, and a traceback there leaves the glass dark.
-            self.canvas = (cfg.width, cfg.height)
+            # An unknown backend or model is validate()'s to report and ensure()'s to
+            # fail on, with backoff. Construction must not raise: run.pyw builds links
+            # out of a file it never validated, and a traceback there leaves the glass
+            # dark. The stand-in is a canvas the VIEW can draw — the configured one means
+            # nothing to the tiles, and App builds a renderer for whatever is here.
+            self.canvas = (views.TILE_CANVAS if self.view == views.SESSIONS
+                           else (cfg.width, cfg.height))
         # Resolved on open: a panel entry may leave it out, and the default is the
         # driver's, because the scales are not comparable across displays.
         self.brightness = spec.brightness
@@ -78,6 +82,11 @@ class PanelLink:
         self._missed_run = 0
 
     # -- connection --------------------------------------------------------
+
+    @property
+    def key(self):
+        """What frame this screen takes: screens with the same key share one."""
+        return (self.view, self.canvas)
 
     @property
     def up(self):

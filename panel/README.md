@@ -1,11 +1,18 @@
-# panel — Claude limits on USB displays
+# panel — Claude limits and sessions on USB displays
 
-A headless client that subscribes to `/api/stream` and draws the state of the
-limits on screens sitting on a desk. Layout **4a** from the mockup: two accounts
-in bands, the percentage next to the block, credits at the bottom of the band.
-There is one renderer per **canvas**: 480×320 for the 3.5-inch screens and
-1280×720 for the TURZX, the same layout with its own set of numbers. Screens
-asking for one canvas share one renderer.
+A headless client that draws on screens sitting on a desk. It has two **views**, and
+each screen shows one of them:
+
+- **bands** — the state of the limits, from a subscription to `/api/stream`. Layout
+  **4a** from the mockup: two accounts in bands, the percentage next to the block,
+  credits at the bottom of the band. Two canvases: 480×320 for the 3.5-inch screens
+  and 1280×720 for the TURZX 5.2", the same layout with its own set of numbers;
+- **sessions** — a tile per Claude Code tab open in VS Code, from this machine's own
+  files and no stream at all. One canvas, 1920×462, the TURZX 9.2". See
+  [Session tiles](#session-tiles).
+
+There is one renderer per **view and canvas**. Screens asking for the same pair share
+one renderer.
 
 ```
 python -m panel                          loop (same as what the scheduled task runs)
@@ -15,7 +22,7 @@ python -m panel --probe [--backend ax206]  test card: colors, bars, descenders, 
 python -m panel --once                   one frame of real data, then exit
 ```
 
-One rendered frame goes to **every screen of its canvas**, as the same object —
+One rendered frame goes to **every screen of its view and canvas**, as the same object —
 so the payload and the rotations are packed once between them. Each screen has
 its own connection, its own backoff and its own memory of what it shows. The
 drivers live in [`panel/drivers/`](panel/drivers) — one file per screen type,
@@ -25,6 +32,7 @@ Without hardware:
 
 ```
 python tools/render-png.py --scene states --zoom 3 --rgb565 --out out.png
+python tools/render-png.py --view sessions --scene ten --out tiles.png
 python tools/replay.py %LOCALAPPDATA%\claude-usage-monitor\panel.log.sse
 python -m pytest tests -q
 ```
@@ -225,7 +233,38 @@ silent when got wrong:
 Everything above is from **one** unit; the model table matches on the VID/PID pair, so
 an unmeasured TURZX is not seen rather than drawn wrongly.
 
+## The fourth screen: TURZX 9.2" over WinUSB
+
+The same driver, the same packet, the same single acknowledgement, another glass. A
+model is a row in `turzx_usb.MODELS` and a key in the selector, `"model": "9.2"` — an
+entry without it means the 5.2", which is what every panel.json written before the key
+existed meant. The client draws the **session tiles** on it and nothing else.
+
+| | |
+|---|---|
+| identity | `1CBE:0092`, otherwise as the 5.2" |
+| resolution | 462 × 1920 **portrait**; the 1920 × 462 layout is rotated 90° host-side |
+| one frame | **89 ms** from write to acknowledgement (n=80, max 108), one a second and back to back alike |
+| payload | ~165 kB for a full board of tiles at compress level 1 |
+| a tick of tiles | ~200 ms altogether: 23 drawing, 11 packing, 14 decoding and encoding, the rest the glass and the machine's other work |
+
+Two angles meet here and are easy to mix up. The **quarter turn** is the driver's: it is
+how this model's framebuffer lies on its glass. **`rotate: 180`** is the owner's: how the
+screen stands on the desk. Only their sum reaches the renderer.
+
+**A frame of noise stops it answering.** A 3.7 MB PNG of random pixels was acknowledged,
+and the ten ordinary frames after it were not. Reopening the handle brings it straight
+back, which is what `reset()` does after three missed acknowledgements. Nothing drawn
+here comes within a factor of ten of that size.
+
+**`index` counts within a model** — in `--list`, in `--identify` and in the selector
+alike. With both models on the bus, `--identify turzx-usb#0` alone means the 5.2";
+add `--model 9.2`.
+
 ## Where the data comes from
+
+The bands live off the server; the session tiles live off this machine, and that half is
+under [Session tiles](#session-tiles). What follows is the bands'.
 
 `GET /api/stream?account=<key>&account=<key>` with `Authorization: Bearer`, where a key is
 `<account uuid>:<org uuid>` (contract v4).
@@ -434,13 +473,130 @@ python tools/render-png.py --scene scoped --zoom 3 --rgb565 --out ../docs/handou
 
 python tools/render-png.py --scene scoped --canvas 1280x720 --out ../docs/handout/bands-no-alert-wide.png
 python tools/render-png.py --alert pair   --canvas 1280x720 --out ../docs/handout/card-pair-wide.png
+
+python tools/render-png.py --view sessions --scene six    --out ../docs/handout/tiles-six-wide.png
+python tools/render-png.py --view sessions --scene ten    --out ../docs/handout/tiles-ten-wide.png
+python tools/render-png.py --view sessions --scene agents --out ../docs/handout/tiles-agents-wide.png
 ```
 
-The last two are the wide canvas and take neither `--rgb565` nor `--zoom`: the TURZX is fed
-a whole-frame PNG, so 1280 × 720 is the frame itself.
+The wide ones take neither `--rgb565` nor `--zoom`: the TURZX is fed a whole-frame PNG, so
+1280 × 720 and 1920 × 462 are the frames themselves.
 
 If an alert got stuck, the escape hatch is on the machine running the session,
 not here: `del %LOCALAPPDATA%\claude-usage-monitor\session-status\*`.
+
+## Session tiles
+
+![Five tabs: one working with five agents, two waiting for theirs, one editing, one finished](../docs/handout/tiles-agents-wide.png)
+
+A panel entry with `"view": "sessions"` shows a tile for every Claude Code tab open in VS
+Code on **this** machine. Nothing here needs the server, the stream or the contract
+version: with the network down the bands say so and the tiles go on.
+
+### What a tile carries
+
+| part | what it is |
+|---|---|
+| title | the tab's own name, two lines on a full tile, one on a half |
+| project · branch | a harness worktree goes by the name of its repository |
+| state | a mark, a word and a timer — below |
+| box | the tool in progress and what it was asked: a command, a file, a pattern |
+| agents | one row per unfinished agent: what it was sent to do and, on the right, the tool it is using now; nothing on the right while it thinks |
+| background | with no agents to list: one row per command or monitor running in the background and, on the right, for how long, in minutes. The session's own only, not an agent's |
+| text | the question that was asked, or the last thing Claude said; after a compaction, the tokens before and after |
+| earlier calls | on a full tile, in whatever room is left: the session's last calls, the newest last and each with its hour. Across turns, because an agent's end and a message from another session start a turn each. On a permission they replace `Answer in VS Code.` |
+| foot | the permission mode on the left, the model's family and the tokens in the window on the right |
+
+The mode is the one of the last **prompt**, because that is where it is written. An approved
+plan goes back to the mode before it; cycling the mode by hand shows with the next prompt.
+
+There is no percentage of the context: the size of the window is written down nowhere on
+this machine. A field that is not known is **left out** — rule 4 of `AGENTS.md`.
+
+**The states, decided in this order** (`sessions.decide`):
+
+1. **Somebody is waited for** — the probe holds a block for the session, or the harness's
+   own status is `waiting`. `Asks permission` (a triangle that blinks once a second),
+   `Question`, `Plan to approve`. Of several blocks the loudest wins, then the oldest.
+2. **`Compacting…`** — a command left the prompt queue and no record followed for 2 s. That
+   is all a running `/compact` leaves on disk, and nothing else leaves it: over 1590
+   measured, every other prompt was followed within a second.
+3. **`Waiting for agents`** — there are unfinished agents and the session does nothing
+   but wait: it is idle, its turn is over, or every call it has open is an `Agent`.
+4. **Busy** — `Working…` with a call open, `Thinking…` while the model itself is at work,
+   `Waiting…` when the turn is over or the open calls only wait. The last needs the
+   transcript: the registry says busy for as long as anything runs in the background.
+5. **`Compacted`** — the conversation was compacted and nothing was asked since.
+6. **`Your turn`** — everything else, with how long ago. A command still running in the
+   background does not change it: the registry says idle, and a dev server runs all day.
+
+**Sizes go by number alone.** There are twelve slots, a full tile takes two. Up to six
+tabs, all are full and share the width equally (a wider tile is the same tile with more
+air); from seven there are six columns, and to twelve the `12 - n` **oldest** stay full
+and the rest are halves; beyond twelve, eleven halves and a slot that counts the rest. A state never
+changes a size, so a tile is where the eye left it: the board moves when a tab is opened
+or closed and at no other time. What gets counted instead of drawn is finished tabs first
+(the longest silent ahead), then working ones; a tab that waits for a person goes last,
+and the count says `+N idle` only when every one of them is.
+
+**The order is the order the tabs were opened in**, `startedAt` of the process behind
+each. After a restart of VS Code it is the order they were restored in. Dragging a tab
+along the editor's bar changes nothing here.
+
+### Where it is read from
+
+| what | where | note |
+|---|---|---|
+| which tabs, since when, the name, busy / idle / waiting | `~/.claude/sessions/<pid>.json` (`$CLAUDE_CONFIG_DIR` when set) | rewritten in place, so a read can land in the middle: the last good value stands for 10 s |
+| the tool in progress, last text, model, tokens, branch | the **tail** of `projects/<slug>/<session>.jsonl` | appended live, a record per content block |
+| agents | `<session>/subagents/agent-<id>.meta.json` and the tail of `agent-<id>.jsonl` | one level down for a workflow's |
+| what is waited for | `%LOCALAPPDATA%\claude-usage-monitor\session-status\` | the probe's entries; without a probe the registry's `waiting` is enough |
+
+None of it but the last is documented. Read once a second by a thread of its own
+(`sessions.Watcher`), 8–18 ms a pass with ten tabs open; the first pass, which reads the
+tails, ~0.4 s: it goes back 8 MiB in each, because a background command is announced once,
+at its start.
+
+**What counts as an open tab** — every condition at once (`sessions.is_open_tab`):
+
+- `entrypoint` is `claude-vscode`. Not enough on its own: a `claude -p` started from
+  inside a tab inherits it and registers as interactive;
+- it does not run in this application's directory — that is the probe's own
+  `claude -p "/usage"`, about once a minute;
+- the process lives and is the one the record is about: its creation time equals
+  `procStart`, measured equal to the unit. An `OpenProcess` that succeeds proves neither;
+- its nearest ancestor that is an editor or a Claude Code process is an editor, every
+  parent older than its child;
+- it is at least `min_age_sec` old.
+
+**When an agent is over** — any of these (`sessions.AgentReader`): its meta says
+`finished` or `stoppedByUser`; the session's own transcript carries its end signal; it
+ran in the foreground and its caller has the result (that is all an Esc leaves behind) or
+is over itself; its
+transcript was there and is gone; it has been silent since before the tab's process
+started; it has been silent for `agent_stale_min`. The last two are the safety net: a
+killed session leaves agents that never report anything, and a tile must not wait for
+them for ever. A record without a description is a helper the harness runs for itself and
+is not listed. Agents keep the order of their **transcripts** — a meta file is replaced
+when its agent ends, so its own creation time is the last thing that happened.
+
+**Nobody is stood in the way of.** Files are opened with every sharing flag, read and
+closed, and nothing is opened that did not change since (`winlocal.open_shared` has the
+measurement: what such a handle permits and the one thing it does not).
+
+### When there is nothing to show
+
+| on the glass | what it means |
+|---|---|
+| the previous image | the first pass has not finished (a moment after a start) |
+| `No open sessions` | the registry was read and holds no open tab |
+| `no local data` | the registry cannot be read, or the reader has not answered for 10 s |
+| `STOPPED` with a date | Stop or Quit from the tray; never a board with stopped timers |
+
+Known gaps: a block can outlive a denial or an Esc, because no hook fires on either; the
+tile and the alert card read the same entry and are wrong together. An **automatic**
+compaction happens inside a turn and leaves nothing on disk until it is over, so its tile
+says `Thinking…`.
 
 ## Refreshing
 
@@ -489,6 +645,15 @@ The date is free either way, so it stays or goes on taste alone; what it does
 spend is width, in the header out of the account name's budget and in the banner
 out of the card's title. Both switches govern both faces.
 
+**The session tiles tick on purpose**, and they are the one exception to "nothing but a
+clock moves more than once a minute". `sessions.seconds` is their own switch: on (the
+default), a frame a second for as long as any tile works or waits; off, the timers step in
+minutes and the spinner stands still, while the blink of a permission stays. It is safe as
+a default, unlike `clock_seconds`, because tiles exist only after someone adds a screen
+for them. Neither switch reads the other. A board of finished tabs costs nothing between
+its minutes — and every tile has minutes of its own, counted from when it fell silent, so
+that is at most one frame per tile per minute and not one a minute for all.
+
 ## Drawing rules that must not be simplified
 
 - **The panel has no separate freshness states in the drawing.** Currency is
@@ -514,6 +679,15 @@ out of the card's title. Both switches govern both faces.
 - **The link marker differs by shape, not color** (dot / ring / crossed out).
   When the stream drops, the reading age grows on both accounts at once, and
   it looks identical to "you stopped working".
+- **A session tile leaves out what it does not know.** No zero, no dash, no
+  placeholder: no model, no tokens, no branch means no string there.
+- **The marks on the tiles are vectors** (triangle, star, ring of dots), like every
+  other icon here: the faces the panel draws with have no `◌` or `├` worth drawing.
+- **Every colour on a tile is mixed for that tile's background** (`theme.TilePalette`).
+  The same percentage over two backgrounds is two colours, and there are four
+  backgrounds and as many boxes.
+- **The timers on the tiles run off this machine's clock**, not off `serverNow`: so do
+  the stamps they are counted from.
 
 ## Installation
 
@@ -598,7 +772,9 @@ followed by the data's own time (`STOPPED · data 21:06`, with the date when it 
 another day) whenever the numbers were older than the stop, because the frozen clock
 says when the panel stopped, not when the numbers were taken — each
 reset is a full date (`reset 26.07.2026 21:59`, not "in 52 min · at 21:59"), the link
-mark is down, and the header clock stays at the moment of the stop. A client that
+mark is down, and the header clock stays at the moment of the stop. **The session tiles
+keep nothing** — a timer that stopped looks exactly like one that runs — so their screen
+gets a `STOPPED` card with the date and time, whatever the bands have to keep. A client that
 does not answer within 10 s, has no data yet, or finds that a screen refused the
 stopped frame, is killed instead, and a **"Panel stopped"** card goes up on every
 screen — over a stopped frame a working screen may already show, so that no screen
@@ -648,10 +824,36 @@ overwritten when it is updated.
   "panels": [
     {"backend": "ax206",        "port_path": "3.4", "brightness": 5},
     {"backend": "turing-rev-a", "port_path": "8.4", "brightness": 40, "name": "right",
-     "rotate": 180}
-  ]
+     "rotate": 180},
+    {"backend": "turzx-usb",    "model": "9.2", "view": "sessions", "brightness": 85,
+     "name": "sessions", "rotate": 180}
+  ],
+  "sessions": {"seconds": true, "agent_stale_min": 30, "min_age_sec": 3,
+               "context_warn_tokens": 800000, "history_descriptions": true}
 }
 ```
+
+**`view` says what a screen shows**: `"bands"` (the default) or `"sessions"`. It is not
+chosen by size, but not every size goes with every view: the tiles are drawn on
+1920×462 only, the bands on 480×320 and 1280×720, and any other pair is a configuration
+error naming the ones that exist. `"sessions"` needs no stream, but the file still needs
+its token and an account — the rest of the desk does.
+
+**`sessions` is a section of its own** for how the tiles behave; which screen draws them
+stays in `panels`. It is merged key by key, so a file may name only what it changes, and
+an unknown key inside it is an error like everywhere else.
+
+| key | default | what it does, and what it costs |
+|---|---|---|
+| `seconds` | `true` | ticking timers and the spinner: a frame a second while anything works. `false`: minute steps. Needs `tick_sec` of at most 1 |
+| `agent_stale_min` | `30` | after how many silent minutes an agent that never reported an end leaves its tile. At least 1. A judgement, not a measurement |
+| `min_age_sec` | `3` | how old a session has to be to become a tile. `0` for at once |
+| `context_warn_tokens` | `0` | above this many tokens the count in the foot turns to the accent, e.g. `800000`. `0` for never |
+| `history_descriptions` | `true` | the earlier calls show what a command was described as, where it was. `false`: the command itself. The call in progress and the one that asks for permission are always the command |
+
+**One program per screen.** A USB display's interface is claimed by whoever opens it:
+another program drawing on the same screen, even once at logon, either takes it from the
+panel or is refused. Retire it before adding the entry.
 
 **`key` is the account's identity** — `<account uuid>:<org uuid>`, both from
 `oauthAccount` in `~/.claude.json`, or straight from
@@ -663,8 +865,8 @@ email look alike, so give each its own `name`.
 **`rotate` says how the screen is mounted**, in degrees counter-clockwise,
 **added on top of the rotation the driver applies anyway** (`turing-rev-a` has
 its own 90°, so `180` gives 270°). Only **`0` or `180`** are allowed — a quarter
-turn would need a portrait layout, and the two that exist are both landscape
-(480×320 and 1280×720); changing the angle alone would give either scaling (this
+turn would need a portrait layout, and the three that exist are all landscape
+(480×320, 1280×720 and 1920×462); changing the angle alone would give either scaling (this
 layout is hairline strokes, it would not survive that) or a payload whose length
 does not fit the rectangle. Omitted means `0`. To check without changing the file:
 `python -m panel --identify turing-rev-a#0 --rotate 180`.
@@ -730,7 +932,8 @@ controller, port 4 of the hub on that port. Three things to know about it:
   controllers sharing the same port number), the selection ends in an error —
   never a shot in the dark.
 - **Moving the plug changes the key.** That is unavoidable when identifying by
-  topology, which is why `--list` prints a line ready to paste in.
+  topology, which is why `--list` prints a line ready to paste in — with `model` in it,
+  for a driver that has several.
 
 Measured: `ports=(3,4)` matches the count from `DEVPKEY_Device_LocationPaths`
 (`...#USB(3)#USB(4)`) and survives a device reset despite the USB address
@@ -766,3 +969,10 @@ panel every week.
 | numbers stand still, age keeps rising | the stream is alive, but the probe is silent — that is the correct picture |
 | "unknown" on both accounts | no frames; check the token and the keys in `panel.json` (a bare `uuid` from before contract v4 is refused by validation) |
 | a hard failure with no trace | `panel.log.fault` (faulthandler — there is no console under `pythonw`) |
+| the 9.2" stays dark or shows somebody else's picture | `panel.log` for the line tagged with its `name`: `panel held by another process` means another program drawing on the same screen |
+| `no local data` on the tiles | the registry (`~/.claude/sessions`, or `$CLAUDE_CONFIG_DIR/sessions`) cannot be read, or the reader thread ended — `panel.log` says `session thread is gone`; under the tray the client restarts by itself |
+| `No open sessions` with tabs open | the filter says no to every one. The usual reason is a harness that writes `entrypoint` or `procStart` differently: compare a record with `sessions.is_open_tab`; `panel.log` has the harness version |
+| a tab without a tile | is it a terminal session (only VS Code tabs get one), is it younger than `min_age_sec`, is there a 13th |
+| a tile that does not go away | its process still runs: the record alone never keeps a tile |
+| a tile stuck on `Asks permission` | a block that outlived a denial or an Esc; the same entry drives the alert card, and the escape hatch is the same |
+| a tile stuck on `Waiting for agents` | an agent without an end; it leaves after `agent_stale_min` of silence |

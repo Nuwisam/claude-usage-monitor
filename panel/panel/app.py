@@ -16,7 +16,8 @@ import threading
 import time
 
 from . import config as C
-from . import fmt, keep, model, render, status, stream
+from . import fmt, keep, model, render, sessions, status, stream, tiles, views
+from .config import BANDS, SESSIONS
 from .link import PanelLink
 # Re-exported: run.pyw and __main__.py import both from here, and they have since
 # before the lock had a module of its own (lock.py says why it moved).
@@ -37,6 +38,16 @@ STOP_POLL_SEC = 1.0
 class StreamDied(RuntimeError):
     """The SSE thread is gone. Raised by the main loop, so the process ends and its
     supervisor (tray.py) starts a fresh one — see `App.run`."""
+
+
+class WatcherDied(RuntimeError):
+    """The thread behind the session tiles is gone. The same answer, the same reason."""
+
+
+def key_of(link):
+    """(view, canvas): which frame a screen takes. A link that says nothing of a view is
+    a bands one, which is all there was before there were two."""
+    return getattr(link, "key", None) or (BANDS, link.canvas)
 
 
 def seconds(raw, default=0.0):
@@ -122,13 +133,17 @@ class App:
         # One link per configured screen. Constructing them must not enumerate or
         # open anything: App(cfg) has to stay cheap and hardware-free.
         self.panels = [PanelLink(spec, cfg) for spec in cfg.panels]
-        # One renderer per DISTINCT canvas among the screens, built up front so a
-        # canvas nothing can draw fails here and not at the first tick. A dict rather
+        # One renderer per DISTINCT (view, canvas) among the screens, built up front so
+        # a pair nothing can draw fails here and not at the first tick. A dict rather
         # than a list because the set is read again at every tick: the panels can be
-        # replaced after construction, and the renderer for a canvas is worth keeping.
+        # replaced after construction, and the renderer for a pair is worth keeping.
         self.renderers = {}
-        for canvas in self._canvases():
-            self._renderer(canvas)
+        for key in self._keys():
+            self._renderer(key)
+        # What reads this machine's sessions, when a screen shows them. Built by `run`
+        # and `run_once`, not here: App(cfg) touches nothing, files included.
+        self.watcher = None
+        self._board_errors = set()
         self.q = queue.Queue()
         self.stop = threading.Event()
 
@@ -145,8 +160,11 @@ class App:
         self._seen_at = {}          # key -> monotonic of the first sighting (debounce)
         self._carded = set()        # keys that already had their flash
         self._flash_until = None
-        # A latch: whether anything has been painted in this run. Without it a card put
-        # out in the 3rd second would hand control back to `holding()`.
+        # A latch: whether any BANDS have been painted in this run. Without it a card put
+        # out in the 3rd second would hand control back to `holding()`. Session tiles do
+        # not set it: they have data from the first second, and the hold is about the
+        # stream's — a tile frame would otherwise end it and wipe the other screen's
+        # image with "waiting for first data".
         self.ever_painted = False
 
     # -- events ------------------------------------------------------------
@@ -398,7 +416,7 @@ class App:
         return True
 
     def paint_stopped(self):
-        """Puts `stopped_screen()` on every screen. True when every screen took it.
+        """Puts a stopped frame on every screen. True when every screen took its own.
 
         Drawn whole (`force`), because it is the frame the glass keeps: a partial update
         over a screen we may have misjudged would leave the misjudged part there for good.
@@ -406,17 +424,32 @@ class App:
         False also when only SOME screens took it: the one that refused still carries
         the last LIVE frame, frozen numbers that look current, and only the supervisor's
         card (keep.EXIT_STOPPED_BLANK) goes to every screen and so reaches it too.
+
+        The bands keep their numbers (`stopped_screen`) and may have none to keep. The
+        tiles never keep anything: a timer that stopped and a spinner that stopped are
+        exactly what looks alive, so theirs is a card — drawn whatever the bands answer,
+        since a client run by hand has no supervisor to cover for it.
         """
         state = self.stopped_screen()
+        frames = {}
+        for key in self._keys():
+            if key[0] == SESSIONS:
+                frames[key] = self._renderer(key).card(self._stopped_card())
+            elif state is not None:
+                frames[key] = self._renderer(key).frame(state)
         if state is None:
             log().info("stop requested: no data yet, nothing to keep on the glass")
-            return False
-        frames = dict((canvas, self._renderer(canvas).frame(state))
-                      for canvas in self._canvases())
-        drew = [link.send(frames[link.canvas], force=True) for link in self.panels]
+        drew = [link.send(frames[key_of(link)], force=True)
+                if key_of(link) in frames else False for link in self.panels]
         log().info("stop requested: stopped frame on %d of %d screen(s)",
                    sum(1 for d in drew if d), len(drew))
-        return all(drew)
+        return all(drew) if drew else state is not None
+
+    def _stopped_card(self):
+        """The words of a stopped tile board. Local time, like every time on it: the
+        tiles run off this machine's clock and not off the server's."""
+        at = fmt.from_ms(time.time() * 1000.0)
+        return ["STOPPED", "at %s" % fmt.panel_clock(at, seconds=True, date=True)]
 
     def _clock_switches(self):
         """The two config reads behind BOTH clock faces, in one place.
@@ -455,58 +488,121 @@ class App:
                 and not self.ever_painted
                 and self.monotonic() - self.started < self.cfg.splash_after_sec)
 
-    def _canvases(self):
-        """The distinct canvases the configured screens have to be drawn on, in the
-        order they are configured.
+    def _keys(self):
+        """The distinct (view, canvas) pairs the configured screens take, in the order
+        they are configured.
 
-        With no screens at all there is still one canvas: the configured one. `tick`
-        keeps returning a frame in that case, which is what `--out` and the tests read,
-        and what keeps `ever_painted` meaning anything on a desk with nothing plugged in.
+        With no screens at all there is still one: the bands on the configured canvas.
+        `tick` keeps returning a frame in that case, which is what `--out` and the tests
+        read, and what keeps `ever_painted` meaning anything on a desk with nothing
+        plugged in.
         """
         out = []
         for link in self.panels:
-            if link.canvas not in out:
-                out.append(link.canvas)
-        return out or [(self.cfg.width, self.cfg.height)]
+            key = key_of(link)
+            if key not in out:
+                out.append(key)
+        return out or [(BANDS, (self.cfg.width, self.cfg.height))]
 
-    def _renderer(self, canvas):
-        r = self.renderers.get(canvas)
+    def _shows(self, view):
+        return any(key[0] == view for key in self._keys())
+
+    def _renderer(self, key):
+        r = self.renderers.get(key)
         if r is None:
-            r = self.renderers[canvas] = render.Renderer(
-                *canvas, glue_pair=self.cfg.glue_aligned_weekly_pair)
+            view, canvas = key
+            r = self.renderers[key] = views.renderer_for(
+                view, canvas, glue_pair=self.cfg.glue_aligned_weekly_pair)
         return r
 
-    def _frames(self):
-        """One frame per distinct canvas, all from ONE screen state.
+    def tiles_screen(self):
+        """What the session tiles show, or None to leave their glass alone.
 
-        Screens that share a canvas share the frame OBJECT, not a copy of it: the
-        payload and the rotations are memoised on the frame, so two AX206s side by side
-        pack the pixels once between them.
+        Alone until the first snapshot, and for a bounded time: after that a reader that
+        has not answered is a fault, and the image of the previous run — with its timers
+        — is the one thing that must not stand in for an answer.
         """
-        state = self.screen()
-        return dict((canvas, self._renderer(canvas).frame(state))
-                    for canvas in self._canvases())
+        mono = self.monotonic()
+        snapshot = self.watcher.snapshot if self.watcher is not None else None
+        if snapshot is None and mono - self.started > tiles.STALE_SEC:
+            return tiles.TilesState(message=tiles.STALE)
+        # The local clock, not `self.clock`: the registry's stamps are this machine's, and
+        # a server that runs a minute ahead would add a minute to every timer.
+        return tiles.tiles_state(snapshot, time.time() * 1000.0, mono,
+                                 bool(self.cfg.sessions["seconds"]),
+                                 self.cfg.sessions["context_warn_tokens"])
+
+    def _frames(self, hold=False):
+        """One frame per distinct (view, canvas): the bands all from ONE screen state, the
+        tiles all from one snapshot. A view with nothing to show is absent — the bands
+        under `hold`, the tiles before their first snapshot.
+
+        Screens that share a pair share the frame OBJECT, not a copy of it: the payload
+        and the rotations are memoised on the frame, so two AX206s side by side pack the
+        pixels once between them.
+        """
+        states = {}
+        if not hold and self._shows(BANDS):
+            states[BANDS] = self.screen()
+        if self._shows(SESSIONS):
+            try:
+                board = self.tiles_screen()
+            except Exception as e:
+                self._board_failed(e)
+                board = tiles.TilesState(message=tiles.BROKEN)
+            if board is not None:
+                states[SESSIONS] = board
+        return dict((key, self._draw(key, states[key[0]]))
+                    for key in self._keys() if key[0] in states)
+
+    def _draw(self, key, state):
+        """One frame. A board that cannot be drawn becomes a card: it is made of other
+        programs' undocumented files, and nothing in them may take the bands down too."""
+        renderer = self._renderer(key)
+        if key[0] != SESSIONS:
+            return renderer.frame(state)
+        try:
+            return renderer.frame(state)
+        except Exception as e:
+            self._board_failed(e)
+            return renderer.card(tiles.BROKEN)
+
+    def _board_failed(self, e):
+        if type(e) not in self._board_errors:       # one line per kind, not per tick
+            self._board_errors.add(type(e))
+            log().exception("session tiles could not be drawn")
 
     def tick(self):
         stream.drain(self.q, self.on_event)
-        if self.holding():
-            return None
-        frames = self._frames()
-        self.ever_painted = True
-        # Every panel gets the frame for ITS canvas and handles its own failures: one
-        # screen held by another program must not stop the one next to it from drawing.
+        frames = self._frames(hold=self.holding())
+        if any(view == BANDS for view, _ in frames):
+            self.ever_painted = True
+        # Every panel gets ITS frame and handles its own failures: one screen held by
+        # another program must not stop the one next to it from drawing.
         for link in self.panels:
-            link.send(frames[link.canvas])
-        return frames[self._canvases()[0]]
+            frame = frames.get(key_of(link))
+            if frame is not None:
+                link.send(frame)
+        # The first one drawn in this tick; the first screen's may be on hold.
+        return next(iter(frames.values()), None)
+
+    def _build_watcher(self):
+        """The reader of this machine's sessions, or None when no screen shows them."""
+        if not self._shows(SESSIONS):
+            return None
+        return sessions.Watcher(self.cfg.sessions, C.OUTDIR, monotonic=self.monotonic)
 
     def run(self):
         keys = [a.key for a in self.cfg.accounts]
         client = stream.StreamClient(self.cfg, keys, self.q, self.stop)
         client.start()
+        self.watcher = watcher = self._build_watcher()
+        if watcher is not None:
+            watcher.start()
         log().info("start: %d account(s), panels: %s", len(keys),
                    ", ".join(link.tag for link in self.panels) or "(none)")
         deadline = self.monotonic()
-        orphaned = False
+        orphaned = blind = False
         # Read by `_wait` too: with no ceiling on `tick_sec`, a thread that dies early
         # in a long wait must not wait the whole tick to be noticed.
         self._stream = client
@@ -543,6 +639,18 @@ class App:
                         log().error("stream thread is gone and no supervisor would "
                                     "restart this process; the data on the screen "
                                     "stays stale until the panel is restarted")
+                # The same for the thread behind the session tiles. Without a supervisor
+                # the tiles say "no local data" on their own (tiles.STALE), so nothing
+                # looks alive that is not.
+                if (watcher is not None and not watcher.is_alive()
+                        and not self.stop.is_set()):
+                    if supervised():
+                        raise WatcherDied("session thread is gone; exiting for a restart")
+                    if not blind:
+                        blind = True
+                        log().error("session thread is gone and no supervisor would "
+                                    "restart this process; the session tiles stay "
+                                    "without data until the panel is restarted")
                 # AFTER the tick, so a tick that hangs stops the heartbeat with it.
                 if self.heartbeat is not None:
                     self.heartbeat.beat()
@@ -556,6 +664,8 @@ class App:
                 self._wait(delay)
         finally:
             self.stop.set()
+            if watcher is not None:
+                watcher.stop()
             for link in self.panels:
                 link.close()        # without clearing the screen, deliberately
 
@@ -572,7 +682,8 @@ class App:
 
         A dead stream thread ends the pause too, so `run` reaches its dead-stream
         check at once: otherwise the heartbeat beaten here would say "alive" for a
-        whole long tick over numbers that stopped moving.
+        whole long tick over numbers that stopped moving. The session tiles' thread
+        does not need it: a board without a fresh snapshot says so on its own.
         """
         while delay > 0 and not self.stop.is_set():
             if self.stop_path and os.path.exists(self.stop_path):
@@ -589,29 +700,39 @@ class App:
 
     def run_once(self, wait_sec=30.0):
         """Connect, wait for the first frame, draw once, exit."""
-        keys = [a.key for a in self.cfg.accounts]
-        client = stream.StreamClient(self.cfg, keys, self.q, self.stop)
-        client.start()
-        deadline = self.monotonic() + wait_sec
-        while self.monotonic() < deadline and self.first_data_at is None:
-            stream.drain(self.q, self.on_event)
-            time.sleep(0.2)
+        # Session tiles wait for nothing: one pass over the files, here and now, with no
+        # thread. A desk of tiles alone does not wait for a stream it does not show.
+        self.watcher = self._build_watcher()
+        if self.watcher is not None:
+            self.watcher.scan()
+        got = True
+        if self._shows(BANDS):
+            keys = [a.key for a in self.cfg.accounts]
+            client = stream.StreamClient(self.cfg, keys, self.q, self.stop)
+            client.start()
+            deadline = self.monotonic() + wait_sec
+            while self.monotonic() < deadline and self.first_data_at is None:
+                stream.drain(self.q, self.on_event)
+                time.sleep(0.2)
+            got = self.first_data_at is not None
+            if self.watcher is not None:
+                # Again: the wait above can be longer than a snapshot stays true.
+                self.watcher.scan()
         self.stop.set()
-        got = self.first_data_at is not None
-        # The second rendering site in this file, and it has to group by canvas for the
-        # same reason `tick` does: `force=True` skips the comparison against what is on
-        # the glass, so a frame of the wrong size would go out unchallenged and every
-        # panel would report True.
+        # The second rendering site in this file, and it has to group by view and canvas
+        # for the same reason `tick` does: `force=True` skips the comparison against what
+        # is on the glass, so a frame of the wrong size would go out unchallenged and
+        # every panel would report True.
         frames = self._frames()
         # Per-panel result, not just the stream's: a run where no screen drew
         # anything used to exit 0 because send()'s answer was thrown away.
-        drew = [(link.tag, link.send(frames[link.canvas], force=True))
+        drew = [(link.tag, link.send(frames[key_of(link)], force=True))
                 for link in self.panels]
         for link in self.panels:
             link.close()
-        # One frame comes back, for the first screen's canvas — that is the one `--out`
-        # writes. With two sizes on the desk a single file cannot show both.
-        return got, frames[self._canvases()[0]], drew
+        # One frame comes back, the first screen's — that is the one `--out` writes. With
+        # two sizes on the desk a single file cannot show both.
+        return got, frames[self._keys()[0]], drew
 
 
 def main(argv=None):

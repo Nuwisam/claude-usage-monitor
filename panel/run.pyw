@@ -40,7 +40,7 @@ def _card(lines, retry_sec=0.0):
     is tried again for up to `retry_sec` seconds: right after the client was killed,
     the device can still be held by the process that is dying.
     """
-    from panel import config as C, render
+    from panel import config as C, views
     from panel.drivers import REGISTRY
     from panel.link import PanelLink
 
@@ -72,7 +72,9 @@ def _card(lines, retry_sec=0.0):
         clean = {"backend": entry["backend"]}
         for key in mod.SELECTOR_KEYS:
             value = entry.get(key)
-            if isinstance(value, (str, int)) and not isinstance(value, bool):
+            # A float for the model alone: `9.2` is a valid way to write its name.
+            kinds = (str, int, float) if key == "model" else (str, int)
+            if isinstance(value, kinds) and not isinstance(value, bool):
                 clean[key] = value
         # `rotate` STAYS, unlike brightness: a screen mounted upside down would get
         # the error card upside down, that is unreadable — and that is precisely the
@@ -86,12 +88,19 @@ def _card(lines, retry_sec=0.0):
         # "exactly one screen or DeviceNotFound". By taking everything in sight we
         # would break the rule from device.py's header precisely where nothing can
         # be checked.
-        entries = [{"backend": name} for name in sorted(REGISTRY)]
+        #
+        # A driver with several models gets an entry per model: without one it means its
+        # default model, and the card that says "this file is broken" would then never
+        # reach the other glass — which would go on showing its last live frame.
+        for name in sorted(REGISTRY):
+            names = getattr(REGISTRY[name], "models", tuple)()
+            entries.extend([{"backend": name, "model": m} for m in names]
+                           or [{"backend": name}])
     safe["panels"] = entries
 
     cfg = C.Config(safe)
-    state = render.ScreenState(message=lines)
-    # One card per canvas, drawn when a screen of that size first asks for it. The
+    # One card per canvas, drawn when a screen of that size first asks for it — by size
+    # alone, because `view` is one of the fields that do not get this far (views.card). The
     # fallback above widens `entries` to every driver in the registry, so this path
     # can easily be looking at two sizes at once — and a card of the wrong size is a
     # card nobody reads, which is the one thing this function exists to prevent.
@@ -106,7 +115,7 @@ def _card(lines, retry_sec=0.0):
             try:
                 frame = cards.get(link.canvas)
                 if frame is None:
-                    frame = cards[link.canvas] = render.Renderer(*link.canvas).frame(state)
+                    frame = cards[link.canvas] = views.card(link.canvas, lines)
                 drawn = bool(link.send(frame, force=True))
             except Exception:
                 # One busy screen must not take the card away from the others.

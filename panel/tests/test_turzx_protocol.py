@@ -21,6 +21,7 @@ import pytest
 from PIL import Image
 
 from panel.drivers import turzx_usb as t
+from panel.drivers.base import DriverError
 from panel.pixels import LITTLE, pack_rgb565
 
 # The vector: a 500 B header for command 102, timestamp 0x01020304, payload size
@@ -302,5 +303,149 @@ def test_capabilities_are_fixed_regardless_of_the_asked_canvas():
 
 def test_only_a_known_model_is_claimed():
     """An unknown TURZX must be NOT SEEN rather than drawn with wrong geometry."""
-    assert set(t.MODELS) == {0x0050}
+    assert set(t.MODELS) == {0x0050, 0x0092}
     assert t.MODELS[0x0050] == (720, 1280)
+    assert t.MODELS[0x0092] == (462, 1920)
+    assert set(t.MODEL_NAMES.values()) == set(t.MODELS), "a model nobody can name"
+
+
+# -- two models, one driver ---------------------------------------------------
+
+
+def test_the_selector_decides_the_geometry():
+    caps = t.caps_for(selector={"model": "9.2"})
+    assert caps.native == (462, 1920)
+    assert caps.canvas == (1920, 462)
+    assert caps.rotate == 90 and caps.acked and not caps.rect_updates
+
+
+@pytest.mark.parametrize("selector", [None, {}, {"port_path": "5"}, {"model": None},
+                                      {"model": "5.2"}, {"model": 5.2}])
+def test_an_entry_without_a_model_still_means_the_first_screen(selector):
+    """Every panel.json written before the key existed has to keep drawing."""
+    assert t.caps_for(selector=selector).canvas == (1280, 720)
+
+
+def test_a_model_written_as_a_number_is_the_same_model():
+    assert t.caps_for(selector={"model": 9.2}).canvas == (1920, 462)
+
+
+def test_an_unknown_model_is_a_driver_error():
+    with pytest.raises(DriverError, match="8.8"):
+        t.caps_for(selector={"model": "8.8"})
+
+
+class FakeHandle:
+    def __init__(self, pid, name):
+        self.pid = pid
+        self.name = name
+        self.released = 0
+
+    def release(self):
+        self.released += 1
+
+
+def desk(monkeypatch, *pids):
+    """Targets as `discover` would list them, index counted within a model."""
+    counts, out = {}, []
+    for n, pid in enumerate(pids):
+        index = counts.get(pid, 0)
+        counts[pid] = index + 1
+        out.append(t.Target(backend=t.NAME, index=index, port_path=str(n + 3),
+                            handle=FakeHandle(pid, n)))
+    monkeypatch.setattr(t, "discover", lambda options=None: out)
+
+    class Opened:
+        def __init__(self, found, dll_path=None):
+            self.found = found
+
+        def open(self):
+            return self
+
+    monkeypatch.setattr(t, "Turzx", Opened)
+    return out
+
+
+def test_the_model_picks_the_glass_when_both_are_plugged_in(monkeypatch):
+    small, wide = desk(monkeypatch, 0x0050, 0x0092)
+    assert t.open_panel({"model": "9.2"}).found is wide.handle
+    assert small.handle.released == 1 and wide.handle.released == 0
+
+
+def test_without_a_model_the_wide_one_is_never_taken(monkeypatch):
+    small, wide = desk(monkeypatch, 0x0092, 0x0050)[::-1]
+    assert t.open_panel({}).found is small.handle
+
+
+def test_a_port_of_the_other_model_is_not_found(monkeypatch):
+    """The port chain is right and the model is not: refusing is the only answer that
+    cannot draw a 1280x720 picture on a 462x1920 glass."""
+    small, wide = desk(monkeypatch, 0x0050, 0x0092)
+    with pytest.raises(DriverError):
+        t.open_panel({"port_path": wide.port_path})
+    assert small.handle.released == 1 and wide.handle.released == 1
+
+
+def test_index_counts_within_a_model(monkeypatch):
+    first, small, second = desk(monkeypatch, 0x0092, 0x0050, 0x0092)
+    assert t.open_panel({"model": "9.2", "index": 1}).found is second.handle
+
+
+def test_find_all_numbers_each_model_from_zero(monkeypatch):
+    """The other half: what `--list` prints is what `open_panel` understands."""
+    import ctypes as C
+
+    pids = [0x0092, 0x0050, 0x0092]
+
+    class Bus:
+        def libusb_get_device_list(self, ctx, ref):
+            arr = (C.c_void_p * len(pids))(*range(1, len(pids) + 1))
+            self.keep = arr
+            C.cast(ref, C.POINTER(C.POINTER(C.c_void_p)))[0] = C.cast(
+                arr, C.POINTER(C.c_void_p))
+            return len(pids)
+
+        def libusb_get_device_descriptor(self, dev, ref):
+            ref._obj.idVendor = t.VID
+            ref._obj.idProduct = pids[dev - 1]
+            return 0
+
+        def libusb_ref_device(self, dev):
+            return dev
+
+        def libusb_get_bus_number(self, dev):
+            return 1
+
+        def libusb_get_device_address(self, dev):
+            return dev
+
+        def libusb_free_device_list(self, lst, unref):
+            pass
+
+    bus = Bus()
+    monkeypatch.setattr(t, "load", lambda p=None: bus)
+    monkeypatch.setattr(t, "context", lambda p=None: None)
+    monkeypatch.setattr(t, "port_chain", lambda dll, dev: (dev,))
+    assert [(f.pid, f.index) for f in t.find_all()] == [
+        (0x0092, 0), (0x0050, 0), (0x0092, 1)]
+
+
+def test_an_opened_wide_screen_answers_for_its_own_glass(monkeypatch):
+    """link.py refuses a device whose canvas differs from what its module promised."""
+    dll = FakeDll()
+    monkeypatch.setattr(t, "load", lambda dll_path=None: dll)
+    dev = t.Turzx(t.Found(dll, ptr=1, bus=1, ports=(4,), address=8, pid=0x0092, index=0))
+    assert dev.caps.canvas == t.caps_for(selector={"model": "9.2"}).canvas
+    assert (dev.width, dev.height) == (462, 1920)
+
+
+def test_the_wide_frame_goes_out_as_a_portrait_rgba_png(monkeypatch):
+    dll = FakeDll([None, ack_for(t.CMD_SYNC), ack_for(t.CMD_UPLOAD_PNG)])
+    monkeypatch.setattr(t, "load", lambda dll_path=None: dll)
+    dev = t.Turzx(t.Found(dll, ptr=1, bus=1, ports=(4,), address=8, pid=0x0092, index=0))
+    dev.open()
+    dll.writes[:] = []
+    payload = pack_rgb565(Image.new("RGB", (462, 1920), (10, 20, 30)), LITTLE)
+    assert dev.write(payload, (0, 0, 462, 1920)) == 0xC8
+    img = Image.open(io.BytesIO(dll.writes[0][t.PACKET:]))
+    assert img.size == (462, 1920) and img.mode == "RGBA"

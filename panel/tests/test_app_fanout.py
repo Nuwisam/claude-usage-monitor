@@ -115,8 +115,8 @@ def test_the_wide_screen_gets_the_wide_layout_not_a_stretched_one():
 
     app = app_with([FakeLink("narrow"), FakeLink("wide", canvas=WIDE)])
     app.tick()
-    assert app.renderers[WIDE].L is W
-    assert app.renderers[(480, 320)].L is L
+    assert app.renderers[(C.BANDS, WIDE)].L is W
+    assert app.renderers[(C.BANDS, (480, 320))].L is L
 
 
 def test_a_failing_panel_does_not_stop_the_others():
@@ -209,6 +209,242 @@ def test_a_stopped_frame_no_screen_took_is_not_a_success():
     a, b = FakeLink("a", ok=False), FakeLink("b", ok=False)
     app = fed(app_with([a, b]))
     assert app.paint_stopped() is False
+
+
+# -- session tiles next to the bands -------------------------------------------
+
+BOARD = (1920, 462)
+
+
+class TileLink(FakeLink):
+    """A screen of session tiles. The plain FakeLink has no `view` on purpose: it is how
+    a link looked before there were two, and it has to go on meaning the bands."""
+
+    def __init__(self, tag, ok=True):
+        super().__init__(tag, ok, canvas=BOARD)
+        self.view = C.SESSIONS
+        self.key = (C.SESSIONS, BOARD)
+
+
+class FakeWatcher:
+    def __init__(self, snapshot=None, alive=True):
+        self.snapshot = snapshot
+        self.alive = alive
+        self.started = self.stopped = self.scans = 0
+
+    def start(self):
+        self.started += 1
+
+    def stop(self):
+        self.stopped += 1
+
+    def is_alive(self):
+        return self.alive
+
+    def scan(self):
+        self.scans += 1
+        return self.snapshot
+
+
+def board(at):
+    from panel import sessions as S
+    return S.Snapshot([S.Session(id="a", title="A tab", project="p", state=S.IDLE,
+                                 since_ms=0.0)], at)
+
+
+def mixed(now=1000.0, snapshot=True, first_data=None):
+    """A bands screen and a tiles screen, before any stream data."""
+    clock = [now]
+    app = app_mod.App(cfg(), monotonic=lambda: clock[0])
+    bands, tiles = FakeLink("bands"), TileLink("tiles")
+    app.panels = [bands, tiles]
+    app.first_data_at = first_data
+    app.watcher = FakeWatcher(board(now) if snapshot else None)
+    return app, bands, tiles, clock
+
+
+def test_tiles_draw_while_the_bands_are_on_hold():
+    app, bands, tiles, _ = mixed()
+    frame = app.tick()
+    assert bands.frames == [], "the previous run's image stays until there is data"
+    assert tiles.frames == [frame] and frame.image.size == BOARD
+
+
+def test_a_tile_frame_does_not_end_the_hold_of_the_bands():
+    """The latch is about the bands. Set by a tile frame it would put "waiting for first
+    data" over the other screen's numbers on the second tick of every restart."""
+    app, bands, tiles, clock = mixed()
+    for _ in range(3):
+        app.tick()
+        clock[0] += 1
+        app.watcher.snapshot = board(clock[0])
+    assert bands.frames == [] and len(tiles.frames) == 3
+    assert app.ever_painted is False
+
+
+def test_both_views_draw_once_there_is_data():
+    app, bands, tiles, _ = mixed(first_data=1.0)
+    app.tick()
+    assert bands.frames[0].image.size == (480, 320)
+    assert tiles.frames[0].image.size == BOARD
+    assert app.ever_painted is True
+
+
+def test_the_tiles_wait_for_their_first_snapshot():
+    app, bands, tiles, clock = mixed(snapshot=False)
+    assert app.tick() is None and tiles.frames == []
+    clock[0] += 9
+    app.tick()
+    assert tiles.frames == []
+
+
+def test_a_reader_that_never_answers_is_said_out_loud():
+    """Ten seconds in, the image of the previous run — with its timers — is the one thing
+    that must not stand in for an answer."""
+    app, bands, tiles, clock = mixed(snapshot=False)
+    clock[0] += 11
+    assert app.tiles_screen().message[0] == "no local data"
+    app.tick()
+    assert len(tiles.frames) == 1
+
+
+def test_a_snapshot_that_stopped_moving_becomes_no_local_data():
+    app, bands, tiles, clock = mixed()
+    assert app.tiles_screen().message is None
+    clock[0] += 10.5
+    assert app.tiles_screen().message[0] == "no local data"
+
+
+def test_a_board_that_cannot_be_drawn_does_not_take_the_bands_down():
+    app, bands, tiles, _ = mixed(first_data=1.0)
+    app.watcher.snapshot.sessions[0].since_ms = float("nan")
+    app.tick()
+    app.tick()
+    assert len(bands.frames) == 2 and len(tiles.frames) == 2
+
+
+def test_the_tiles_do_not_depend_on_the_contract():
+    app, bands, tiles, _ = mixed(first_data=1.0)
+    app.contract_mismatch = 99
+    app.tick()
+    assert app.tiles_screen().message is None and len(tiles.frames) == 1
+
+
+def test_stop_on_a_mixed_desk_marks_both():
+    app, bands, tiles, _ = mixed()
+    app = fed(app)
+    app.panels, app.first_data_at = [bands, tiles], 1.0
+    assert app.paint_stopped() is True
+    assert bands.forced == [True] and tiles.forced == [True]
+    assert tiles.frames[0].image.size == BOARD
+
+
+def test_stop_before_any_data_leaves_no_live_tiles_behind():
+    """False, so the supervisor draws its card everywhere; but the tiles are covered
+    already, because a client run by hand has no supervisor."""
+    app, bands, tiles, _ = mixed()
+    assert app.paint_stopped() is False
+    assert bands.frames == [] and tiles.forced == [True]
+
+
+def test_stop_on_a_desk_of_tiles_alone_is_a_success():
+    app, bands, tiles, _ = mixed()
+    app.panels = [tiles]
+    assert app.paint_stopped() is True
+
+
+def test_the_stopped_tiles_carry_no_tiles():
+    """A card and not the board: a timer that stopped looks exactly like a live one."""
+    app, bands, tiles, _ = mixed()
+    app.tick()
+    live = tiles.frames[-1]
+    app.paint_stopped()
+    assert tiles.frames[-1].image.tobytes() != live.image.tobytes()
+    assert app._stopped_card()[0] == "STOPPED"
+
+
+class NoStream:
+    def __init__(self, *args, **kwargs):
+        pass
+
+    def start(self):
+        pass
+
+    def is_alive(self):
+        return True
+
+
+def test_run_once_on_tiles_alone_waits_for_no_stream(monkeypatch):
+    app, bands, tiles, _ = mixed()
+    app.panels = [tiles]
+    watcher = app.watcher
+    monkeypatch.setattr(app, "_build_watcher", lambda: watcher)
+    monkeypatch.setattr(app_mod.stream, "StreamClient",
+                        lambda *a, **k: (_ for _ in ()).throw(AssertionError("stream")))
+    got, frame, drew = app.run_once(wait_sec=30)
+    assert got is True and drew == [("tiles", True)] and watcher.scans == 1
+    assert watcher.started == 0, "one pass here and now, no thread"
+
+
+def test_run_once_draws_both_views(monkeypatch):
+    app, bands, tiles, _ = mixed(first_data=1.0)
+    watcher = app.watcher
+    monkeypatch.setattr(app, "_build_watcher", lambda: watcher)
+    monkeypatch.setattr(app_mod.stream, "StreamClient", NoStream)
+    got, frame, drew = app.run_once(wait_sec=0)
+    assert drew == [("bands", True), ("tiles", True)]
+    assert frame.image.size == (480, 320), "the first screen's"
+
+
+def test_no_screen_of_tiles_means_no_reader():
+    app = app_mod.App(cfg())
+    assert app._build_watcher() is None
+
+
+def test_a_dead_reader_ends_the_process_under_a_supervisor(monkeypatch):
+    import pytest
+    app, bands, tiles, _ = mixed()
+    watcher = app.watcher
+    watcher.alive = False
+    monkeypatch.setattr(app, "_build_watcher", lambda: watcher)
+    monkeypatch.setattr(app_mod.stream, "StreamClient", NoStream)
+    monkeypatch.setattr(app_mod, "supervised", lambda: True)
+    with pytest.raises(app_mod.WatcherDied):
+        app.run()
+    assert watcher.started == 1 and watcher.stopped == 1
+    assert tiles.closed == 1
+
+
+def test_a_dead_reader_without_a_supervisor_keeps_the_bands_going(monkeypatch):
+    app, bands, tiles, clock = mixed(first_data=1.0)
+    watcher = app.watcher
+    watcher.alive = False
+    monkeypatch.setattr(app, "_build_watcher", lambda: watcher)
+    monkeypatch.setattr(app_mod.stream, "StreamClient", NoStream)
+    monkeypatch.setattr(app_mod, "supervised", lambda: False)
+    ticks = []
+
+    def wait(delay):
+        ticks.append(1)
+        if len(ticks) == 3:
+            app.stop.set()
+    monkeypatch.setattr(app, "_wait", wait)
+    app.run()
+    assert len(bands.frames) == 3
+
+
+def test_a_screen_of_tiles_with_an_unknown_model_still_constructs():
+    """Construction must not raise: the stand-in canvas is one the VIEW can draw."""
+    app = app_mod.App(cfg(panels=[{"backend": "turzx-usb", "model": "8.8",
+                                   "view": "sessions"}]))
+    assert app.panels[0].key == (C.SESSIONS, BOARD)
+
+
+def test_the_configured_desk_of_two_views_gets_two_renderers():
+    app = app_mod.App(cfg(panels=[
+        {"backend": "turzx-usb", "port_path": "5"},
+        {"backend": "turzx-usb", "model": "9.2", "view": "sessions"}]))
+    assert set(app.renderers) == {(C.BANDS, (1280, 720)), (C.SESSIONS, BOARD)}
 
 
 def test_no_data_means_no_stopped_frame():

@@ -245,8 +245,9 @@ def release_all(found, keep=None):
 SELECTOR_KEYS = ("port_path", "index")
 
 
-def caps_for(canvas=None):
-    """What this driver promises, without opening anything.
+def caps_for(canvas=None, selector=None):
+    """What this driver promises, without opening anything. `selector` is accepted and
+    ignored: there is one AX206 model, and it draws the canvas it is given.
 
     Config validation needs it before any device exists - and this module happens
     to take the canvas it is given, which is exactly why the check has to ask the

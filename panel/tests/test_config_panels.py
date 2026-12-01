@@ -200,6 +200,135 @@ def test_a_screen_asking_for_a_canvas_nobody_draws_is_a_problem():
     assert any("800x480" in p and "canvas" in p for p in ps)
 
 
+# --- views and models --------------------------------------------------------
+
+WIDE = {"backend": "turzx-usb", "model": "9.2", "view": "sessions"}
+
+
+def test_a_screen_of_tiles_next_to_a_screen_of_bands_is_a_valid_desk():
+    assert problems(panels=[{"backend": "turzx-usb", "port_path": "5"}, WIDE]) == []
+
+
+def test_view_defaults_to_the_bands():
+    assert [p.view for p in base(panels=[{"backend": "ax206"}, WIDE]).panels] == [
+        "bands", "sessions"]
+
+
+def test_the_bands_are_not_drawn_on_the_tiles_canvas():
+    ps = problems(panels=[{"backend": "turzx-usb", "model": "9.2"}])
+    assert any("1920x462" in p and "'bands'" in p for p in ps)
+
+
+def test_the_tiles_are_not_drawn_on_a_bands_canvas():
+    ps = problems(panels=[{"backend": "ax206", "view": "sessions"}])
+    assert any("480x320" in p and "'sessions'" in p and "1920x462" in p for p in ps)
+
+
+def test_an_unknown_view_is_named():
+    ps = problems(panels=[{"backend": "ax206", "view": "tiles"}])
+    assert any("view='tiles'" in p for p in ps)
+
+
+def test_an_unknown_model_is_one_sentence_and_not_an_exception():
+    ps = problems(panels=[dict(WIDE, model="8.8")])
+    assert any("8.8" in p and "9.2" in p for p in ps)
+
+
+@pytest.mark.parametrize("model", [[], {}, True, "", float("nan")])
+def test_a_nonsense_model_never_raises(model):
+    assert problems(panels=[dict(WIDE, model=model)])
+
+
+def test_a_model_is_refused_by_a_driver_that_has_only_one():
+    ps = problems(panels=[{"backend": "ax206", "model": "9.2"}])
+    assert any("unknown keys model" in p for p in ps)
+
+
+def test_the_default_model_spelled_out_is_the_same_device():
+    """Otherwise two entries would fight over one screen with nothing pointing at it."""
+    ps = problems(panels=[{"backend": "turzx-usb", "port_path": "5"},
+                          {"backend": "turzx-usb", "port_path": "5", "model": "5.2"}])
+    assert any("points at the same device" in p for p in ps)
+
+
+def test_two_models_on_the_same_port_are_two_devices():
+    ps = problems(panels=[{"backend": "turzx-usb", "port_path": "5"},
+                          dict(WIDE, port_path="5")])
+    assert [p for p in ps if "same device" in p] == []
+
+
+# --- the sessions section ----------------------------------------------------
+
+
+def test_no_section_means_the_defaults():
+    cfg = base(panels=[WIDE])
+    assert cfg.sessions == C.DEFAULTS["sessions"] and cfg.validate() == []
+
+
+def test_a_partial_section_keeps_the_other_defaults():
+    """`dict.update` would have replaced the whole section with the file's one key."""
+    cfg = base(panels=[WIDE], sessions={"seconds": False})
+    assert cfg.sessions["seconds"] is False
+    assert cfg.sessions["agent_stale_min"] == C.DEFAULTS["sessions"]["agent_stale_min"]
+    assert cfg.validate() == []
+
+
+def test_two_configs_do_not_share_the_default_section():
+    a, b = base(panels=[WIDE]), base(panels=[WIDE])
+    a.sessions["seconds"] = "poisoned"
+    assert b.sessions["seconds"] is True
+    assert C.DEFAULTS["sessions"]["seconds"] is True
+
+
+def test_validation_does_not_write_into_the_defaults():
+    base(panels=[WIDE], sessions={"min_age_sec": 7}).validate()
+    assert C.DEFAULTS["sessions"]["min_age_sec"] == 3
+
+
+@pytest.mark.parametrize("section", [[], "yes", 5, None, True])
+def test_a_section_of_the_wrong_type_is_a_problem_and_builds_anyway(section):
+    """The error card builds a Config out of a file nobody validated."""
+    cfg = base(panels=[WIDE], sessions=section)
+    assert any("sessions must be an object" in p for p in cfg.validate())
+
+
+def test_an_unknown_key_inside_the_section_is_named():
+    ps = problems(panels=[WIDE], sessions={"second": True})
+    assert any("second" in p and "agent_stale_min" in p for p in ps)
+
+
+@pytest.mark.parametrize("section,word", [
+    ({"seconds": "false"}, "true or false"),
+    ({"history_descriptions": 1}, "true or false"),
+    ({"agent_stale_min": "soon"}, "must be a number"),
+    ({"agent_stale_min": 0}, ">= 1"),
+    ({"agent_stale_min": True}, "must be a number"),
+    ({"min_age_sec": -1}, ">= 0"),
+    ({"context_warn_tokens": -1}, ">= 0"),
+    ({"context_warn_tokens": "800k"}, "must be a number"),
+    ({"min_age_sec": float("inf")}, "finite"),
+    ({"min_age_sec": None}, "must be a number"),
+])
+def test_bad_values_inside_the_section(section, word):
+    ps = problems(panels=[WIDE], sessions=section)
+    assert any(p.startswith("sessions.") and word in p for p in ps), ps
+
+
+def test_zero_age_is_allowed():
+    assert problems(panels=[WIDE], sessions={"min_age_sec": 0}) == []
+
+
+def test_a_section_without_a_screen_of_tiles_does_nothing_and_is_fine():
+    assert problems(panels=[{"backend": "ax206"}], sessions={"seconds": False}) == []
+
+
+def test_the_example_is_a_configuration_that_validates():
+    import json
+    data = json.loads(C.example())
+    data["account_1"]["key"], data["account_2"]["key"] = "a:b", "c:d"
+    assert C.Config(data).validate() == []
+
+
 def test_a_driver_with_its_own_geometry_is_not_measured_against_the_configured_canvas():
     """A screen with a fixed size is drawn at that size. Before per-canvas rendering
     this pair could only have been a mismatch."""

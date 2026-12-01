@@ -8,7 +8,7 @@ angles the renderer can actually produce.
 import pytest
 
 from panel import render
-from panel.drivers import ax206, turing_rev_a
+from panel.drivers import ax206, turing_rev_a, turzx_usb
 from panel.drivers.base import DriverError
 from panel.pixels import BIG, LITTLE
 
@@ -24,6 +24,14 @@ def test_a_half_turn_on_a_driver_that_does_not_rotate():
     caps = ax206.caps_for((480, 320)).rotated(180)
     assert caps.rotate == 180
     assert caps.native == (480, 320) and caps.canvas == (480, 320)
+
+
+def test_the_wide_screen_mounted_upside_down_keeps_its_canvas():
+    """Two angles, two owners: the quarter turn is how this model's glass is wired and
+    the half turn is how it stands on the desk. Only the sum reaches the renderer."""
+    caps = turzx_usb.caps_for(selector={"model": "9.2"}).rotated(180)
+    assert caps.rotate == 270
+    assert caps.canvas == (1920, 462) and caps.native == (462, 1920)
 
 
 def test_a_half_turn_composes_with_the_drivers_quarter_turn():

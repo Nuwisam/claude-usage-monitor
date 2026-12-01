@@ -1,6 +1,7 @@
 """Render a scene to PNG — no panel and no network.
 
     python tools/render-png.py --scene base --out out.png --zoom 3
+    python tools/render-png.py --view sessions --scene ten --out tiles.png
 
 `--rgb565` pushes the image through the panel's packing and back, so the PNG
 shows the real 5/6/5 quantization, not the prettier truth of a desktop screen.
@@ -14,8 +15,8 @@ sys.path.insert(0, os.path.dirname(HERE))
 
 from PIL import Image                                      # noqa: E402
 
-from panel import fmt, render, status                      # noqa: E402
-from tests import fixtures                                 # noqa: E402
+from panel import fmt, render, status, tiles, views        # noqa: E402
+from tests import fixtures, tile_scenes                    # noqa: E402
 
 
 def blocked(key, reason, project, tool, machine, ago_s, **kw):
@@ -95,7 +96,14 @@ def build(scene, now_ms, link="live", seconds=True, date=True):
 
 def main():
     ap = argparse.ArgumentParser()
-    ap.add_argument("--scene", default="base", choices=sorted(fixtures.SCENES))
+    ap.add_argument("--view", default=views.BANDS, choices=(views.BANDS, views.SESSIONS),
+                    help="which of the two views to draw; it decides the list of scenes "
+                         "and the default canvas")
+    ap.add_argument("--scene",
+                    help="bands: %s; sessions: %s" % (", ".join(sorted(fixtures.SCENES)),
+                                                      ", ".join(sorted(tile_scenes.SCENES))))
+    ap.add_argument("--no-seconds", action="store_true",
+                    help="sessions.seconds: false — minute steps and a still spinner")
     ap.add_argument("--out", default="panel.png")
     ap.add_argument("--zoom", type=int, default=1)
     ap.add_argument("--rgb565", action="store_true",
@@ -119,20 +127,37 @@ def main():
                          "a rung each instead of sharing one row of two tracks")
     ap.add_argument("--marker", choices=("upper", "lower", "both"),
                     help="bands with the alert marker on the edge of the chosen band")
-    ap.add_argument("--canvas", default="480x320", metavar="WxH",
+    ap.add_argument("--canvas", metavar="WxH",
                     help="which canvas to draw; picks the layout the same way the "
-                         "client does (render.layout_for)")
+                         "client does (views.renderer_for). Default: 480x320 for the "
+                         "bands, 1920x462 for the sessions")
     args = ap.parse_args()
+    tiled = args.view == views.SESSIONS
+    scenes = tile_scenes.SCENES if tiled else fixtures.SCENES
+    scene = args.scene or ("six" if tiled else "base")
+    if scene not in scenes:
+        ap.error("--scene %s is not a scene of the %r view (have: %s)"
+                 % (scene, args.view, ", ".join(sorted(scenes))))
     try:
-        canvas = tuple(int(n) for n in args.canvas.lower().split("x"))
+        canvas = tuple(int(n) for n in (args.canvas or (
+            "%dx%d" % views.TILE_CANVAS if tiled else "480x320")).lower().split("x"))
         if len(canvas) != 2 or min(canvas) < 1:
             raise ValueError
     except ValueError:
         ap.error("--canvas takes WxH, e.g. 480x320 or 1280x720")
 
+    if tiled:
+        if args.message:
+            frame = views.card(canvas, args.message.split("|"))
+        else:
+            frame = views.renderer_for(args.view, canvas).frame(tiles.tiles_state(
+                tile_scenes.snapshot(scene), tile_scenes.NOW_MS, tile_scenes.MONO,
+                seconds=not args.no_seconds))
+        return save(frame, args)
+
     now_ms = fmt.ms(fmt.parse_utc(fixtures.NOW_ISO))
     face = dict(seconds=not args.no_clock_seconds, date=not args.no_clock_date)
-    state = build(args.scene, now_ms, args.link, **face)
+    state = build(scene, now_ms, args.link, **face)
     if args.marker:
         # The same dictionary as in the panel: `status.SHORT`, not a string typed in here.
         which = {"upper": (0,), "lower": (1,), "both": (0, 1)}[args.marker]
@@ -144,7 +169,11 @@ def main():
     if args.alert:
         state.alert = alert_scene(args.alert, now_ms, flood=args.flood, **face)
 
-    frame = render.Renderer(*canvas, glue_pair=not args.no_glue_pair).frame(state)
+    save(views.renderer_for(args.view, canvas,
+                            glue_pair=not args.no_glue_pair).frame(state), args)
+
+
+def save(frame, args):
     img = frame.image
     if args.rgb565:
         img = unpack_rgb565(frame.rgb565("be"), img.size)

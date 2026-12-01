@@ -43,6 +43,13 @@ def _parse_id(text):
         raise DriverError("cannot make sense of the id %r (expected e.g. ax206#0)" % text)
 
 
+def _model_of(target):
+    """The model name of a listed device, or None where a driver has only one model."""
+    pid = getattr(target.handle, "pid", None)
+    namer = getattr(drivers.REGISTRY[target.backend], "model_name", None)
+    return namer(pid) if namer is not None and pid is not None else None
+
+
 def cmd_list(args):
     cfg, opts = _options(args)
     total = 0
@@ -57,8 +64,13 @@ def cmd_list(args):
             print("%s: %d" % (name, len(targets)))
             for t in targets:
                 print("  %s" % t.describe())
-                lines.append('    {"backend": "%s", "port_path": "%s"}'
-                             % (name, t.port_path or "?"))
+                model = _model_of(t)
+                # `model` goes into the pasteable line: without it a TURZX entry means
+                # the default model, so a 9.2" line pasted without the key would name a
+                # 5.2" on a port that has none.
+                lines.append('    {"backend": "%s", %s"port_path": "%s"}'
+                             % (name, '"model": "%s", ' % model if model else "",
+                                t.port_path or "?"))
             total += len(targets)
         finally:
             device.release(targets)
@@ -72,7 +84,9 @@ def cmd_list(args):
         print("\nOnly your eyes can tell which screen on the desk is which:")
         for name in drivers.known():
             for t in device.list_targets(name, opts):
-                print("  python -m panel --identify %s" % t.id)
+                model = _model_of(t)
+                print("  python -m panel --identify %s%s"
+                      % (t.id, " --model %s" % model if model else ""))
     print("\nFor panel.json:")
     print('  "panels": [\n%s\n  ]' % ",\n".join(lines))
     return 0
@@ -83,7 +97,11 @@ def cmd_identify(args):
     client uses, so rotation and byte order are exercised, not bypassed."""
     cfg, opts = _options(args)
     backend, index = _parse_id(args.identify)
-    spec = C.PanelSpec(backend, {"index": index}, rotate=args.rotate or 0)
+    selector = {"index": index}
+    if args.model:
+        # Index counts within a model (turzx_usb.find_all), so the two travel together.
+        selector["model"] = args.model
+    spec = C.PanelSpec(backend, selector, rotate=args.rotate or 0)
     dev = device.open_panel(spec, opts)
     try:
         # Rotated like the client would rotate it: a picture that tells you which
@@ -255,6 +273,9 @@ def build_parser():
     ap.add_argument("--index", type=int, help="force the device at this index")
     ap.add_argument("--port-path", dest="port_path",
                     help="force the device on this port chain, e.g. 3.4")
+    ap.add_argument("--model",
+                    help="which model of a driver that has several, e.g. 9.2 for "
+                         "turzx-usb (default: that driver's own default)")
     ap.add_argument("--rotate", type=int, choices=C.ROTATIONS,
                     help="how the screen is mounted: 180 = upside down "
                          "(default from panel.json)")
@@ -276,6 +297,8 @@ def main(argv=None):
             selector["port_path"] = args.port_path
         if args.index is not None:
             selector["index"] = args.index
+        if args.model:
+            selector["model"] = args.model
         panels = cfg.panels
         if selector or args.backend:
             backend = args.backend or (panels[0].backend if panels else "ax206")
@@ -289,7 +312,7 @@ def main(argv=None):
             # The flag wins, but only over the angle - reusing the configured spec
             # keeps the device selector and the brightness the file chose.
             spec = C.PanelSpec(spec.backend, spec.selector, spec.brightness,
-                               spec.name, spec.index, args.rotate)
+                               spec.name, spec.index, args.rotate, spec.view)
         return spec
     args.panel_spec = panel_spec
 
