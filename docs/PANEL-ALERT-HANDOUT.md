@@ -28,6 +28,16 @@ whole-frame PNG, so there is no 5/6/5 pass to show and the file is the frame its
 | [`bands-no-alert-wide.png`](handout/bands-no-alert-wide.png) | the wide bands, no alert |
 | [`card-pair-wide.png`](handout/card-pair-wide.png) | two blocks on the wide canvas |
 
+And three of the **1920 × 462** session tiles, which are not this card and are described in
+[`panel/README.md`](../panel/README.md#session-tiles). They are listed here because this is where
+the images are made:
+
+| File | What it shows |
+|---|---|
+| [`tiles-six-wide.png`](handout/tiles-six-wide.png) | six full tiles, every state once |
+| [`tiles-ten-wide.png`](handout/tiles-ten-wide.png) | ten tabs: the two oldest full, the rest halves |
+| [`tiles-agents-wide.png`](handout/tiles-agents-wide.png) | agents listed under a working session and under two that wait for theirs |
+
 Regenerate:
 
 ```
@@ -43,18 +53,22 @@ python tools/render-png.py --scene scoped --zoom 3 --rgb565 --out ../docs/handou
 
 python tools/render-png.py --scene scoped --canvas 1280x720 --out ../docs/handout/bands-no-alert-wide.png
 python tools/render-png.py --alert pair   --canvas 1280x720 --out ../docs/handout/card-pair-wide.png
+
+python tools/render-png.py --view sessions --scene six    --out ../docs/handout/tiles-six-wide.png
+python tools/render-png.py --view sessions --scene ten    --out ../docs/handout/tiles-ten-wide.png
+python tools/render-png.py --view sessions --scene agents --out ../docs/handout/tiles-agents-wide.png
 ```
 
 `--rgb565` is **mandatory** for review of the 480 × 320 set: without it you are looking at how
 much nicer the same thing happens to look on a desktop screen, not at what the panel draws. The
-wide pair takes neither it nor `--zoom`: that glass is fed a PNG, not a packed 5/6/5 buffer, and
-1280 × 720 is already the frame at full size.
+wide ones take neither it nor `--zoom`: that glass is fed a PNG, not a packed 5/6/5 buffer, and
+1280 × 720 and 1920 × 462 are already the frames at full size.
 
 ---
 
 ## Canvas and material
 
-- **Two landscape canvases: 480 × 320 and 1280 × 720.** The second is the same layout
+- **Two landscape canvases for this card: 480 × 320 and 1280 × 720.** The second is the same layout
   with its own numbers, measured on the 1280 × 720 mockup — the same card layouts, the
   same fields, the same rules. There is still no quarter turn: the panel accepts only
   0° or 180°, because a 90° rotation would need a portrait layout and neither one is.
@@ -240,6 +254,10 @@ that is already writing every second. What rule 3 still buys is the card's cost 
 `clock_seconds: false` — there the coarse labels are the difference between one write a
 minute and one per row per second, which on the AX206 is the ~2.5 % -> ~35 % of USB time
 this rule was measured against.
+
+**The session tiles are outside this rule, on purpose.** They tick by the second while
+anything works (`sessions.seconds`), on a screen of their own whose frame costs 89 ms. The
+rule is about this card, which every screen shows and the slowest one pays for.
 
 **4. The card gives the screen back 5 minutes after the LAST block.** `alert_takeover_sec`
 (default 300 s, counted from the server's `since`) collapses it to a 4 px bar next to the

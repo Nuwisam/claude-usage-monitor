@@ -118,8 +118,9 @@ def port_path_from_location(loc):
     return loc.split("-", 1)[1].split(":", 1)[0] or None
 
 
-def caps_for(canvas=None):
-    """Fixed geometry, unlike the AX206: this screen is 320x480 and nothing else.
+def caps_for(canvas=None, selector=None):
+    """Fixed geometry, unlike the AX206: this screen is 320x480 and nothing else, so
+    `selector` is accepted and ignored as well.
 
     `canvas` is accepted and ignored on purpose - config validation compares what
     we return against the configured drawing canvas, which is how a mismatch

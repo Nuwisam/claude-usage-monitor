@@ -1,4 +1,4 @@
-# Panel client — dependencies. (Was "AX206 panel"; there are three screens now.)
+# Panel client — dependencies. (Was "AX206 panel"; there are four screens now.)
 #
 # Hard pins: what draws on the display must not change because someone ran
 # `pip install -U` for a different project. The venv lives OUTSIDE the repo,
@@ -28,7 +28,7 @@ certifi==2026.7.22
 # is no way to push through the exact remainder of a truncated bitmap, and that is the
 # only known way out of a desync on a link that acknowledges nothing.
 pyserial==3.5
-# pycryptodome is for the THIRD screen (TURZX 5.2"), whose firmware takes only
+# pycryptodome is for the TURZX screens (5.2" and 9.2"), whose firmware takes only
 # DES-CBC-sealed command packets — key = IV = a constant string baked into the device.
 # This is NOT cryptography for security; it is obfuscation the firmware demands, and
 # calling it anything else would invite someone to "fix" the hard-coded key.

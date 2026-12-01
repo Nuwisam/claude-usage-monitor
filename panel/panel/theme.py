@@ -8,6 +8,7 @@ Every background/foreground pair has to survive RGB565 (5/6/5) quantization —
 tests/test_render.py::test_colors_survive_quantization holds it to that.
 """
 
+CANVAS = (0x14, 0x13, 0x12)
 BG = (0x1C, 0x1B, 0x19)
 SURFACE = (0x26, 0x25, 0x23)
 SUNKEN = (0x21, 0x1F, 0x1D)
@@ -67,6 +68,80 @@ TEXT_72_SUNKEN = mix(TEXT, 72, SUNKEN)      # detail of the newest one in the li
 TEXT_70_SUNKEN = mix(TEXT, 70, SUNKEN)      # value in the `Mode` strip
 TEXT_62_SUNKEN = mix(TEXT, 62, SUNKEN)      # names of the rest in layout 1d's footer
 TEXT_45_SUNKEN = mix(TEXT, 45, SUNKEN)      # labels in the strip and in the footer
+
+
+# --- session tiles -------------------------------------------------------------------
+# The web UI's canvas: darker than any tile, so a tile has an edge without an outline.
+# No color of their own here — everything below is the palette above, or a mix of it.
+PAGE = CANVAS
+
+
+class TilePalette:
+    """Every color one kind of tile is drawn with, mixed for ITS background.
+
+    One object per kind for the reason the `_SURFACE` and `_SUNKEN` constants above are
+    separate: the same percentage over two backgrounds is two colors. A kind brings its
+    own box too — the box under a permission is not the box under a running command.
+    """
+
+    __slots__ = ("bg", "edge", "title", "sub", "glyph", "glyph_dim", "state", "clock",
+                 "body", "box", "box_edge", "box_tool", "box_text", "row", "row_tool",
+                 "foot", "chip", "chip_text")
+
+    def __init__(self, bg, edge, ink, accent, title, sub, body, box, box_edge, box_tool,
+                 box_text, state=None, foot=None):
+        self.bg = bg
+        self.edge = edge
+        self.title = mix(ink, title, bg)
+        self.sub = mix(ink, sub, bg)
+        self.glyph = accent
+        self.glyph_dim = mix(accent, 25, bg)        # the dark half of the blink
+        self.state = state or self.title
+        self.clock = self.title
+        self.body = mix(ink, body, bg)
+        self.box = box
+        self.box_edge = box_edge
+        self.box_tool = box_tool
+        self.box_text = mix(ink, box_text, box)
+        self.row = mix(ink, title, bg)
+        self.row_tool = mix(ink, sub, bg)
+        self.foot = mix(ink, foot or sub, bg)
+        self.chip = mix(ink, 12, bg)                # the permission mode
+        self.chip_text = mix(ink, body, self.chip)
+
+    def pairs(self):
+        """(foreground, background) of everything that has to stay readable."""
+        out = [(getattr(self, n), self.bg)
+               for n in ("title", "sub", "glyph", "state", "clock", "body", "row",
+                         "row_tool", "foot")]
+        return out + [(self.box_tool, self.box), (self.box_text, self.box),
+                      (self.chip_text, self.chip), (self.chip, self.bg)]
+
+
+_PERMISSION_BG = mix(ACCENT_800, 80, BG)
+_PERMISSION_BOX = mix(CANVAS, 45, _PERMISSION_BG)
+_ASKING_BG = mix(ACCENT_800, 48, BG)
+_ASKING_BOX = mix(CANVAS, 45, _ASKING_BG)
+
+# The loudest first. A permission stops the session dead; a question or a plan waits too
+# but guards nothing; work is quiet; your turn is quieter still.
+TILE_PERMISSION = TilePalette(
+    _PERMISSION_BG, ACCENT_200, ACCENT_100, ACCENT_200, title=100, sub=74, body=74,
+    box=_PERMISSION_BOX, box_edge=mix(ACCENT_100, 24, _PERMISSION_BOX),
+    box_tool=ACCENT_200, box_text=90)
+TILE_ASKING = TilePalette(
+    _ASKING_BG, ACCENT_300, ACCENT_100, ACCENT_200, title=100, sub=74, body=100,
+    box=_ASKING_BOX, box_edge=None, box_tool=ACCENT_200, box_text=90)
+TILE_WORKING = TilePalette(
+    BG, ACCENT, TEXT, ACCENT, title=100, sub=60, body=72,
+    box=SUNKEN, box_edge=None, box_tool=ACCENT_300, box_text=72, state=ACCENT_200)
+TILE_IDLE = TilePalette(
+    SUNKEN, NEUTRAL_900, TEXT, mix(TEXT, 58, SUNKEN), title=84, sub=58, body=66,
+    box=BG, box_edge=None, box_tool=ACCENT_300, box_text=66)
+TILES = (TILE_PERMISSION, TILE_ASKING, TILE_WORKING, TILE_IDLE)
+
+PAGE_TEXT = mix(TEXT, 100, PAGE)
+PAGE_TEXT_60 = mix(TEXT, 60, PAGE)
 
 
 def to_rgb565_pair(c):

@@ -81,6 +81,11 @@ panel writes **nothing** about it — 480x320 has neither the room nor the need,
 shows only the amounts. That is a decision, not debt: the reason is an explanation, and the panel
 is an indicator.
 
+The session tiles carry the same rule without an age to carry it with, because they show the
+present and not a reading: **a field that is not known is left out**, a session registry that
+cannot be read is "no local data" and never "No open sessions", and a stopped board is a card,
+never tiles with stopped timers.
+
 **5. No hardcoded bucket names.**
 The response has 17 top-level keys, 5 of which were known from neither the validator inside the
 Claude Code binary nor the reference repo. Series are **rows in a table**. A new bucket on
@@ -179,6 +184,13 @@ The test: if Anthropic's own payload states the absence, it is "not offered" or 
 **frame, qualified.** A stream frame and a display frame are different things; say which one you
 mean wherever the surrounding text does not.
 
+**session tile, always both words.** Each of them is taken on its own. A **tile** is also a cell of
+the 8×8 grid that partial updates diff on, a tile of the web UI, and the alert card's `Detail` tile;
+a **session** is also the 5-hour window. A **session tile** is the panel's rectangle for one open
+Claude Code tab, and "tile" alone means it only inside `panel/panel/tiles.py`,
+`panel/panel/layout_tiles.py` and their tests. The test: if closing a tab in VS Code would not
+remove it, it is not a session tile.
+
 ## Locale
 
 | Item | Rule |
@@ -211,7 +223,8 @@ frontend/   React 18 + Vite + TypeScript, no Tailwind and no charting library
   src/lib/time.ts        stamp/atStamp — the ONLY place the "add the day or not" decision is made
   src/mocks/             VITE_MOCKS=1: states that cannot be triggered against a live deployment
 docs/       API.md (the contract), RUNBOOK.md (operations and diagnostics)
-              PANEL-ALERT-HANDOUT.md + handout/ — the built design for the alert card
+              PANEL-ALERT-HANDOUT.md — the built design for the alert card
+              handout/ — the panel's images: the alert card, the bands, the session tiles
               screenshots/ — the web UI images in README.md, rendered from VITE_MOCKS
 deploy/     Apache vhost template; the secret is substituted at deploy time, NOT in the repo
 ```

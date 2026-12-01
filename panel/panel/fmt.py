@@ -84,6 +84,14 @@ def hm(d):
     return "%s:%s" % (_p2(d.hour), _p2(d.minute)) if d else "—"
 
 
+def hm_ms(at):
+    """`hm` of an epoch in milliseconds; empty when there is none to show."""
+    try:
+        return hm(datetime.fromtimestamp(at / 1000.0, timezone.utc)) if at else ""
+    except (OverflowError, OSError, ValueError):
+        return ""
+
+
 def hms(d):
     d = to_local(d)
     return "%s:%s:%s" % (_p2(d.hour), _p2(d.minute), _p2(d.second)) if d else "—"
@@ -225,6 +233,50 @@ def ago(since_ms, now_ms):
     if h < 24:
         return "%d h %s min ago" % (h, _p2(m % 60))
     return "%d d %d h ago" % (h // 24, h % 24)
+
+
+def running(since_ms, now_ms, seconds=True):
+    """How long a session tile has worked or waited: `26 s`, `1:12`, `1 h 05`.
+
+    Not `waited()`, which says "a moment" and "4 min" on purpose: the alert card may not
+    move more than once a minute, and the tiles are the one place allowed to tick. With
+    `seconds` off this steps in minutes as well. Unknown is an empty string — a tile
+    leaves out what it does not know.
+    """
+    if since_ms is None:
+        return ""
+    s = max(0, int((now_ms - since_ms) // 1000))
+    if s >= 3600:
+        return _hours(s)
+    if not seconds:
+        return "<1 min" if s < 60 else "%d min" % (s // 60)
+    return "%d s" % s if s < 60 else "%d:%s" % (s // 60, _p2(s % 60))
+
+
+def idle(since_ms, now_ms):
+    """How long ago a session tile fell silent: `now`, `12 min`, `1 h 05`."""
+    if since_ms is None:
+        return ""
+    s = max(0, int((now_ms - since_ms) // 1000))
+    if s < 60:
+        return "now"
+    return "%d min" % (s // 60) if s < 3600 else _hours(s)
+
+
+def _hours(s):
+    h = s // 3600
+    if h < 24:
+        return "%d h %s" % (h, _p2(s % 3600 // 60))
+    return "%d d %d h" % (h // 24, h % 24)
+
+
+def tokens(n):
+    """Tokens in a session's window: `312k`, `1.02M`. Empty when not known."""
+    if n is None:
+        return ""
+    if n >= 999500:                         # from here the thousands would round to 1000k
+        return "%.2fM" % (n / 1000000.0)
+    return "%dk" % max(1, round(n / 1000.0)) if n > 0 else "0"
 
 
 def waited(since_ms, now_ms):

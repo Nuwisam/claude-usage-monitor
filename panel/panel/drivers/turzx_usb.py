@@ -1,9 +1,15 @@
-r"""TURZX 5.2" panel driver (VID 1CBE / PID 0050) — Windows + libusb-1.0 + WinUSB.
+r"""TURZX panel driver (VID 1CBE) — 5.2" (PID 0050) and 9.2" (PID 0092), Windows +
+libusb-1.0 + WinUSB.
 
-The third screen on this desk, and the first one that is neither a mass-storage
-impersonator (AX206) nor a serial port (Turing rev A). Windows binds it to WinUSB
-(`USB\MS_COMP_WINUSB`); the libusb-1.0 backend talks to that without rebinding
-anything, exactly as it talks to the AX206's libusb0.
+The first screen on this desk that is neither a mass-storage impersonator (AX206) nor
+a serial port (Turing rev A). Windows binds it to WinUSB (`USB\MS_COMP_WINUSB`); the
+libusb-1.0 backend talks to that without rebinding anything, exactly as it talks to the
+AX206's libusb0.
+
+ONE DRIVER, TWO MODELS. The wire is the same on both — same packet, same commands, same
+acknowledgement — and only the glass differs, so a model is a row in `MODELS` and a
+selector key (`model`), not a second driver. An entry without `model` means the 5.2",
+which is what every panel.json written before the key existed meant.
 
 Descriptors, read off this unit rather than a datasheet: high speed (480 Mb/s),
 vendor class FF/00/00, one interface, two bulk endpoints 0x81 IN / 0x01 OUT with a
@@ -55,6 +61,16 @@ Six things measured on this unit that appear in no reference source:
      at compress_level 1 (5.7 ms) and not 9 (73 ms) — level 9 would buy 34 kB, worth
      about 0.7 ms of wire, for +67 ms of CPU.
 
+The 9.2" was measured the same way and agrees with all six, with these numbers of its
+own: 89 ms per 1920x462 frame from write to acknowledgement (n=80, max 108 ms), back to
+back and at one a second alike; ~165 kB of PNG for a full board of tiles.
+
+  7. A FRAME OF NOISE STOPS THE 9.2" ANSWERING. A 3.7 MB PNG — photographic noise, which
+     nothing here can draw — was acknowledged, and then the device stopped answering: ten
+     ordinary frames in a row were not. Reopening the handle brought it straight back (sync 0 ms, the next frame
+     acknowledged), so `reset()` is the cure and `link.py` already calls it after three
+     missed acknowledgements.
+
 COMMANDS THAT MUST NEVER APPEAR IN THIS FILE, for the same reason ax206.py keeps the
 flash commands out of itself: 11 (restart), 38/39/40 (open/write/delete file) and 125
 (save settings) all write to the device's own storage. `reset()` below reopens the
@@ -88,14 +104,18 @@ except ImportError:                      # pragma: no cover - depends on the ven
     DES = None
 
 NAME = "turzx-usb"
-SELECTOR_KEYS = ("port_path", "index")
+SELECTOR_KEYS = ("model", "port_path", "index")
 
 VID = 0x1CBE
-# Only the model actually on this desk. Every protocol fact in the header above was
-# measured on THIS unit; the rest of the family (8.8", 12.3") is hearsay here. An
+# Only the models actually on this desk. Every protocol fact in the header above was
+# measured on THESE units; the rest of the family (8.8", 12.3") is hearsay here. An
 # unknown TURZX must therefore be NOT SEEN rather than drawn wrongly, which is why
 # discover() matches the (VID, PID) PAIR and never the vendor alone.
-MODELS = {0x0050: (720, 1280)}          # PID -> native glass geometry, portrait
+MODELS = {0x0050: (720, 1280),          # PID -> native glass geometry, portrait
+          0x0092: (462, 1920)}
+# What a selector calls each of them.
+MODEL_NAMES = {"5.2": 0x0050, "9.2": 0x0092}
+DEFAULT_MODEL = "5.2"
 
 EP_OUT, EP_IN = 0x01, 0x81
 INTERFACE = 0
@@ -108,34 +128,69 @@ CMD_SYNC = 10
 CMD_BRIGHTNESS = 14
 CMD_UPLOAD_PNG = 102
 
-# The glass is 720x1280, so the canvas is that turned a quarter: the client renders
-# 1280x720 and the host rotates. `NATIVE` is the buffer this driver accepts and it is
-# the glass itself — nothing is scaled or letterboxed on the way in.
-NATIVE = MODELS[0x0050]                  # (720, 1280), device coordinates
-CANVAS = (NATIVE[1], NATIVE[0])          # (1280, 720), renderer coordinates
+# The glass is portrait, so the canvas is that turned a quarter: the client renders
+# landscape (1280x720, 1920x462) and the host rotates. The native geometry is the buffer
+# this driver accepts and it is the glass itself — nothing is scaled or letterboxed on
+# the way in. These three are the DEFAULT model's; any other comes from `caps_for`.
+NATIVE = MODELS[MODEL_NAMES[DEFAULT_MODEL]]     # (720, 1280), device coordinates
+CANVAS = (NATIVE[1], NATIVE[0])                 # (1280, 720), renderer coordinates
 ROTATE = 90
 
 # Measured: 72 kB moved in ~1.5 ms once the pipe is free, so the wire is not the cost.
 BYTES_PER_SEC = 36_000_000
-# ...the firmware is. A full frame takes ~70 ms of decode and refresh regardless of size,
-# so the write timeout is that fixed cost plus a generous multiple of the transfer.
+# ...the firmware is. A full frame takes ~70 ms of decode and refresh on the 5.2" and
+# 89 ms (max 108) on the 9.2", regardless of size, so the write timeout is that fixed
+# cost plus a generous multiple of the transfer. One value serves both models.
 FRAME_OVERHEAD_SEC = 0.5
 PNG_LEVEL = 1
 ACK_OK = 0xC8                            # 200
 ACK_ATTEMPTS = 4
 
 
-def caps_for(canvas=None):
-    """Fixed geometry: `canvas` is accepted and ignored, as on the Turing rev A.
+def models():
+    """The model names a selector may use, in a fixed order."""
+    return tuple(sorted(MODEL_NAMES))
 
-    The client groups its screens by the canvas named here and renders one frame per
-    distinct canvas, so this answer decides which layout this panel is drawn with.
+
+def pid_for(selector=None):
+    """Which PID a selector means. DriverError for a model nobody measured.
+
+    Compared as text, so `"model": 9.2` written as a JSON number means the same screen
+    as `"9.2"`.
     """
-    return Caps(name=NAME, canvas=CANVAS, native=NATIVE, rotate=ROTATE,
+    raw = (selector or {}).get("model")
+    name = DEFAULT_MODEL if raw is None else str(raw)
+    try:
+        return MODEL_NAMES[name]
+    except KeyError:
+        raise DriverError("unknown TURZX model %r (known: %s)"
+                          % (raw, ", ".join(models())))
+
+
+def model_name(pid):
+    for name, known in MODEL_NAMES.items():
+        if known == pid:
+            return name
+    return "%04x" % pid
+
+
+def _caps(pid):
+    native = MODELS[pid]
+    return Caps(name=NAME, canvas=(native[1], native[0]), native=native, rotate=ROTATE,
                 byte_order=LITTLE, rect_updates=False, acked=True,
                 reset_on_open=False,
                 brightness=Scale("percent", 0, 100, 40),
                 bytes_per_sec=BYTES_PER_SEC)
+
+
+def caps_for(canvas=None, selector=None):
+    """Fixed geometry: `canvas` is accepted and ignored, as on the Turing rev A, and the
+    SELECTOR decides — its `model` names the glass.
+
+    The client groups its screens by the canvas named here and renders one frame per
+    distinct canvas, so this answer decides which layout this panel is drawn with.
+    """
+    return _caps(pid_for(selector))
 
 
 def unavailable(options=None):
@@ -194,7 +249,12 @@ class Found:
 
 
 def find_all(dll_path=None):
-    """Every TURZX of a KNOWN model, in libusb enumeration order."""
+    """Every TURZX of a KNOWN model, in libusb enumeration order.
+
+    `index` counts WITHIN a model. A selector names the model first and only then the
+    device, so an index counted across models would mean one thing in `--list` and
+    another in `open_panel`, depending on what else happens to be plugged in.
+    """
     dll = load(dll_path)
     ctx = context(dll_path)
     lst = C.POINTER(C.c_void_p)()
@@ -202,6 +262,7 @@ def find_all(dll_path=None):
     if count < 0:
         raise DriverError("libusb_get_device_list: %s" % strerror(dll, count))
     out = []
+    seen = {}
     try:
         for i in range(count):
             dev = lst[i]
@@ -210,28 +271,42 @@ def find_all(dll_path=None):
                 continue
             if desc.idVendor != VID or desc.idProduct not in MODELS:
                 continue
+            index = seen.get(desc.idProduct, 0)
+            seen[desc.idProduct] = index + 1
             out.append(Found(dll, dll.libusb_ref_device(dev),
                              dll.libusb_get_bus_number(dev), port_chain(dll, dev),
                              dll.libusb_get_device_address(dev),
-                             desc.idProduct, len(out)))
+                             desc.idProduct, index))
     finally:
         dll.libusb_free_device_list(lst, 1)
     return out
 
 
 def discover(options=None):
-    """Every TURZX on the bus, as neutral Targets."""
+    """Every TURZX on the bus, as neutral Targets. Both models: `options` carries no
+    selector, so narrowing to one is `open_panel`'s job."""
     options = options or {}
     return [Target(backend=NAME, index=f.index, port_path=f.port_path, handle=f,
-                   bus=f.bus, address=f.address)
+                   bus=f.bus, address=f.address, ident="model=%s" % model_name(f.pid))
             for f in find_all(options.get("dll"))]
 
 
 def open_panel(selector, options=None):
-    """Open the screen a selector points at and return the driver."""
+    """Open the screen a selector points at and return the driver.
+
+    The model is settled BEFORE `base.select`, which would ignore a key it does not know:
+    with both models plugged in, a selector of `{"model": "9.2"}` alone would otherwise
+    meet two devices and refuse, and one without `model` would meet the wrong glass.
+    """
     options = options or {}
+    pid = pid_for(selector)
     targets = discover(options)
-    picked = select(targets, selector, what="screen %s" % NAME)
+    try:
+        picked = select([t for t in targets if t.handle.pid == pid], selector,
+                        what="screen %s, model %s" % (NAME, model_name(pid)))
+    except DriverError:
+        release(targets)
+        raise
     release(targets, keep=picked)
     return Turzx(picked.handle, dll_path=options.get("dll")).open()
 
@@ -274,15 +349,15 @@ class Turzx:
         self.dll = load(dll_path)
         self.h = None
         # The glass this unit reports through the model table, which is also the buffer
-        # write() takes. One model is known; a second with different dimensions would
-        # need caps_for to learn about it too, since that answers before any device
-        # has been opened.
-        self.width, self.height = found.glass if found is not None else NATIVE
+        # write() takes, and the same model `caps` answers for: link.py refuses a device
+        # whose canvas differs from the one its module promised for the selector.
+        self.pid = found.pid if found is not None else MODEL_NAMES[DEFAULT_MODEL]
+        self.width, self.height = MODELS[self.pid]
         self.missed_ack = 0          # acknowledgements we asked for and did not get
 
     @property
     def caps(self):
-        return caps_for()
+        return _caps(self.pid)
 
     # -- lifecycle ---------------------------------------------------------
 

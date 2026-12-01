@@ -58,8 +58,8 @@ DEFAULTS = {
     # Both are TOP-LEVEL, unlike `brightness` and `rotate`, which are per panel — and the
     # asymmetry is forced, not an oversight. Brightness and rotation are applied by each
     # driver to a frame it already has; the clock face is drawn INTO the frame, and
-    # `App._frames()` builds one frame per distinct CANVAS and hands the same object to
-    # every screen on it. A per-panel clock would mean a frame per panel, which is the
+    # `App._frames()` builds one frame per distinct VIEW and CANVAS and hands the same
+    # object to every screen that takes it. A per-panel clock would mean a frame per panel, which is the
     # sharing that commit made deliberate. So the cost lands per screen while the switch
     # can only be set for all of them: with a fast panel and an AX206 on one desk, the
     # AX206 is what the setting has to be chosen for.
@@ -117,6 +117,38 @@ DEFAULTS = {
     # when permission is granted right away. A JUDGEMENT, not a measurement — hence
     # the configuration key.
     "blocked_debounce_sec": 2,
+    # --- session tiles (a panel with `"view": "sessions"`) ---
+    # What the tiles do; WHICH screen draws them stays in `panels`, next to every other
+    # fact about hardware. The one nested section in this file, merged key by key
+    # (Config.__init__), so a file may name only the key it changes.
+    "sessions": {
+        # The ticking seconds and the spinner on tiles that work or wait. The expensive
+        # half, like `clock_seconds`: `true` is a frame a second for as long as any tile
+        # works. Unlike `clock_seconds` it is safe as a default, because tiles exist only
+        # after someone adds `"view": "sessions"` by hand. The two do not read each
+        # other: tiles ignore `clock_seconds`, the bands ignore this.
+        "seconds": True,
+        # After how many minutes of a silent transcript an agent that never reported an
+        # end leaves the list. A JUDGMENT, not a measurement, like
+        # `blocked_debounce_sec`: a killed session leaves agents that say nothing, for
+        # ever, and a tile must not wait for them for ever.
+        "agent_stale_min": 30,
+        # How old a session record has to be, counted from its `startedAt`, before it
+        # becomes a tile. Holds back processes that come and go.
+        "min_age_sec": 3,
+        # Above how many tokens in the window the count turns to the accent. 0 = never:
+        # the size of the window is written down nowhere, so only the owner knows it.
+        "context_warn_tokens": 0,
+        # The list of earlier calls shows what a command was described as, where it was,
+        # and not the command itself. The call in progress and the one that asks for
+        # permission are always shown as they are.
+        "history_descriptions": True,
+        # A command is shown from where it does something, past the leading `cd` and
+        # assignments; a file by its name alone. In the box and among the earlier calls,
+        # and neither of them ever for a call that asks for permission.
+        "short_commands": True,
+        "short_paths": True,
+    },
 }
 
 
@@ -152,33 +184,44 @@ class Account:
 # Keys of a `panels` entry that describe the panel rather than pointing at a
 # device. Everything else in the entry is a selector, so a key missing from here
 # would travel into select() and be silently ignored there.
-PANEL_KEYS = ("backend", "brightness", "name", "rotate")
+PANEL_KEYS = ("backend", "brightness", "name", "rotate", "view")
 
 # How the glass is mounted, in degrees counter-clockwise, ON TOP of whatever
 # rotation the driver already applies. Half turns only: see Caps.rotated().
 ROTATIONS = (0, 180)
 
+# What a screen shows: the usage bands (from the stream) or the session tiles (from this
+# machine's own files). Not chosen by geometry — a canvas says how big, not what about.
+BANDS, SESSIONS = "bands", "sessions"
+VIEWS = (BANDS, SESSIONS)
+
 
 class PanelSpec:
     """One screen from the `panels` list: which driver, which device, how bright,
-    which way up."""
+    which way up, and what it shows."""
 
-    __slots__ = ("backend", "selector", "brightness", "name", "index", "rotate")
+    __slots__ = ("backend", "selector", "brightness", "name", "index", "rotate", "view")
 
     def __init__(self, backend, selector, brightness=None, name=None, index=0,
-                 rotate=0):
+                 rotate=0, view=None):
         self.backend = backend
         self.selector = selector or {}
         self.brightness = brightness
         self.name = name
         self.index = index                  # position in the list, for messages
         self.rotate = rotate or 0
+        # Anything unknown reads as the bands: validate() reports it, and the error card
+        # (run.pyw) builds specs out of files nobody validated.
+        self.view = view if view in VIEWS else BANDS
 
     @property
     def tag(self):
         """What this panel is called in the log. With more than one screen every
         line has to say which one it is about."""
-        where = self.selector.get("port_path") or self.selector.get("com")
+        # `model` last: it can be all that tells two screens of one driver apart, and
+        # deploy/panel-common.ps1 counts the screens by this string.
+        where = (self.selector.get("port_path") or self.selector.get("com")
+                 or self.selector.get("model"))
         if self.name:
             return "%s %s" % (self.backend, self.name)
         return "%s %s" % (self.backend, where) if where else self.backend
@@ -197,7 +240,26 @@ class Config:
         self._raw = dict(data or {})
         self._d = dict(DEFAULTS)
         self._d.update(data or {})
+        self._d["sessions"] = self._merge_sessions()
         self._d["panels"] = self._migrate_panels()
+
+    def _merge_sessions(self):
+        """The `sessions` section, defaults filled in key by key.
+
+        The update above is shallow, so a section naming one key would REPLACE the
+        default one whole. Always a copy: `dict(DEFAULTS)` shares its values, and one
+        config writing into that dict would change the defaults of every other.
+
+        A section that is not an object is kept exactly as written, for validate() to
+        report. Raising here is not an option — run.pyw's error card and the tests build
+        a Config without validating it.
+        """
+        raw = self._raw.get("sessions", {})
+        if not isinstance(raw, dict):
+            return raw
+        out = dict(DEFAULTS["sessions"])
+        out.update(raw)
+        return out
 
     def _migrate_panels(self):
         """The old single-screen shape becomes a one-entry list.
@@ -261,7 +323,8 @@ class Config:
                 continue
             selector = {k: v for k, v in raw.items() if k not in PANEL_KEYS}
             out.append(PanelSpec(raw["backend"], selector, raw.get("brightness"),
-                                 raw.get("name"), i, raw.get("rotate")))
+                                 raw.get("name"), i, raw.get("rotate"),
+                                 raw.get("view")))
         return out
 
     def validate(self):
@@ -337,9 +400,53 @@ class Config:
         for name in ("clock_seconds", "clock_date", "session_alerts", "record_sse",
                      "glue_aligned_weekly_pair"):
             self._flag(problems, name)
+        self._check_sessions(problems)
         self._unknown_keys(problems)
         self._canvas_has_a_layout(problems)
         return problems
+
+    def _check_sessions(self, problems):
+        """The `sessions` section: shape, keys, types, floors. Never raises.
+
+        Read from the MERGED section, so the defaults are checked along with the file's
+        own values and stored back after conversion — the reason `_number` gives. Floors
+        only, for the reason `validate` gives: a ceiling would have to be invented.
+
+        A section on a desk with no tiles is correct and does nothing.
+        """
+        section = self._d.get("sessions")
+        if not isinstance(section, dict):
+            problems.append("sessions must be an object, e.g. {\"seconds\": true}")
+            return
+        known = DEFAULTS["sessions"]
+        extra = [str(k) for k in section if k not in known]
+        if extra:
+            problems.append("sessions: unknown keys %s; the allowed ones are: %s"
+                            % (", ".join(sorted(extra)), ", ".join(sorted(known))))
+        for name in ("seconds", "history_descriptions", "short_commands", "short_paths"):
+            raw = section.get(name)
+            if raw is not True and raw is not False:
+                # Read by truthiness, so `"false"` would mean ON — see `_flag`.
+                problems.append("sessions.%s must be true or false (got: %r)" % (name, raw))
+        for name, low in (("agent_stale_min", 1), ("min_age_sec", 0),
+                          ("context_warn_tokens", 0)):
+            raw = section.get(name)
+            # A bool passes float(): `"min_age_sec": true` would quietly mean 1 s.
+            if isinstance(raw, bool):
+                problems.append("sessions.%s must be a number (got: %r)" % (name, raw))
+                continue
+            try:
+                value = float(raw)
+            except (TypeError, ValueError, OverflowError):
+                problems.append("sessions.%s must be a number (got: %r)" % (name, raw))
+                continue
+            if not math.isfinite(value):
+                problems.append("sessions.%s must be a finite number (got: %r)"
+                                % (name, raw))
+            elif value < low:
+                problems.append("sessions.%s must be >= %s" % (name, low))
+            else:
+                section[name] = value
 
     def _canvas_has_a_layout(self, problems):
         """A canvas nothing can draw is a configuration error, not a drawing problem.
@@ -365,8 +472,9 @@ class Config:
         of validate() would reach the excepthook under pythonw, where nobody sees
         it and the task restarts every minute.
         """
-        from . import render
+        from . import views
         from .drivers import REGISTRY, known
+        from .drivers.base import DriverError
 
         if "panels" in self._raw and "device" in self._raw:
             problems.append(
@@ -422,24 +530,42 @@ class Config:
                     % (where, ", ".join(sorted(extra)), backend,
                        ", ".join(mod.SELECTOR_KEYS)))
 
-            key = (backend, tuple(sorted((k, str(v)) for k, v in entry.items()
-                                         if k in mod.SELECTOR_KEYS)))
+            # The canvas THIS screen asks for, which is not necessarily the configured
+            # one: a display with a fixed geometry names its own, and the client renders
+            # a frame per distinct canvas. The promise in drivers/base.py is checked
+            # here, before any device exists, and again in link.py when one is opened.
+            # First, because it is also what says the entry's `model` exists at all.
+            try:
+                caps = mod.caps_for(self._canvas(), entry)
+            except DriverError as e:
+                problems.append("%s: %s" % (where, e))
+                continue
+
+            # A model left out means the driver's default one, so `{}` and
+            # `{"model": "5.2"}` name the same screen and must compare equal.
+            chosen = {k: v for k, v in entry.items() if k in mod.SELECTOR_KEYS}
+            if "model" in mod.SELECTOR_KEYS and chosen.get("model") is None:
+                chosen["model"] = mod.DEFAULT_MODEL
+            key = (backend, tuple(sorted((k, str(v)) for k, v in chosen.items())))
             if key in seen and key[1]:
                 problems.append("%s points at the same device as %s"
                                 % (where, seen[key]))
             seen.setdefault(key, where)
 
-            # The canvas THIS screen asks for, which is not necessarily the configured
-            # one: a display with a fixed geometry names its own, and the client renders
-            # a frame per distinct canvas. The promise in drivers/base.py is checked
-            # here, before any device exists, and again in link.py when one is opened.
-            caps = mod.caps_for(self._canvas())
-            canvas = tuple(caps.canvas)
-            if canvas not in render.LAYOUTS:
-                problems.append(
-                    "%s: %s asks for a %dx%d canvas and this build draws %s"
-                    % (where, backend, canvas[0], canvas[1],
-                       ", ".join("%dx%d" % wh for wh in sorted(render.LAYOUTS))))
+            view = entry.get("view")
+            if view is not None and view not in VIEWS:
+                problems.append("%s.view=%r — only %s allowed"
+                                % (where, view, " or ".join(repr(v) for v in VIEWS)))
+            else:
+                view = view or BANDS
+                canvas = tuple(caps.canvas)
+                drawn = views.canvases(view)
+                if canvas not in drawn:
+                    problems.append(
+                        "%s: %s asks for a %dx%d canvas and this build draws the %r "
+                        "view on %s"
+                        % (where, backend, canvas[0], canvas[1], view,
+                           ", ".join("%dx%d" % wh for wh in drawn)))
 
             if entry.get("brightness") is not None:
                 self._panel_number(problems, "%s.brightness" % where,
@@ -585,5 +711,10 @@ def example():
         "stream_token": "<the STREAM_TOKENS entry labeled panel>",
         "account_1": {"key": "<account uuid>:<org uuid>", "name": "you@example.org"},
         "account_2": {"key": "<account uuid>:<org uuid>", "name": "billing@example.org"},
-        "panels": [{"backend": "ax206", "port_path": "3.4", "brightness": 5}],
+        "panels": [
+            {"backend": "ax206", "port_path": "3.4", "brightness": 5},
+            {"backend": "turzx-usb", "model": "9.2", "view": SESSIONS,
+             "brightness": 40},
+        ],
+        "sessions": DEFAULTS["sessions"],
     }, indent=2, ensure_ascii=False)

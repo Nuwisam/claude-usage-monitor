@@ -1,7 +1,8 @@
 # Claude Usage Monitor
 
 **Your Claude limit on a small screen next to the monitor.** Always lit, always current — no tab
-to open, no page to refresh, nothing to click. You just glance at it.
+to open, no page to refresh, nothing to click. You just glance at it. And on a second screen, if
+you like: what every one of your Claude Code sessions is doing.
 
 ![The desk panel: two accounts, the session, the week, a model's own weekly window, credits, time to reset](docs/handout/bands-no-alert-wide.png)
 
@@ -10,8 +11,9 @@ to open, no page to refresh, nothing to click. You just glance at it.
 A browser can tell you how much you have used. It cannot tell you *while you are working* — you
 have to stop, switch, look, come back. A small USB display beside the keyboard removes that
 whole loop: the number is simply in your field of view, the way a clock is. Two sizes of glass
-are supported — 480 × 320 and 1280 × 720, the latter shown here — and the layout is drawn for
-each, not scaled between them.
+carry it — 480 × 320 and 1280 × 720, the latter shown here — and the layout is drawn for
+each, not scaled between them. A third, a wide strip, is for
+[the sessions](#-and-what-every-session-is-doing).
 
 What is on the glass, per account:
 
@@ -41,6 +43,28 @@ a question, a permission or a plan to accept, the panel says so — which projec
 block, and how long it has been sitting there — and the sessions can be running on entirely
 different machines. Walking to the kitchen no longer costs twenty idle minutes. The design, in
 pictures: [`docs/PANEL-ALERT-HANDOUT.md`](docs/PANEL-ALERT-HANDOUT.md).
+
+## 🗂 And what every session is doing
+
+![The 9.2-inch strip: ten Claude Code tabs as tiles, three of them waiting for a person, three working, four finished](docs/handout/tiles-ten-wide.png)
+
+Ten tabs are ten things to keep track of, and the editor shows you one. A 9.2-inch strip gives
+every Claude Code tab open in VS Code a tile of its own, so you know which one needs you before
+you go looking for it.
+
+- 🚦 **Who needs you, at a glance.** A permission, a question or a plan stands out by color and by
+  shape; work is quiet, and *your turn* quieter still. Each has a timer.
+- 🛠 **What it is doing, and what it did just before.** The command or the file in hand, the steps
+  that led there and, when it is your turn, the last thing Claude said.
+- 🤖 **Its agents, one row each,** with what every one of them is at — or, with none, the commands
+  left running in the background.
+- 🧠 **The mode, the model, its effort and the context,** in tokens. Past a threshold you choose,
+  the count lights up.
+- 🧱 **Always where you left it.** Tiles keep the order you opened the tabs in and move only when
+  one is opened or closed. Up to six share the whole strip; twelve fit.
+
+All of it is read from files already on the machine; none of it goes anywhere. Up close:
+[`panel/README.md`](panel/README.md#session-tiles).
 
 ## 🌐 A web UI, for when you want the detail
 
@@ -86,6 +110,8 @@ legend says which is which.
   [How that works](#what-we-do-instead).
 - **Your own machine, your own server.** Nothing goes to a third party;
   [without a server](#installing-the-client-on-a-new-machine) the probe just writes a local log.
+- **The session tiles only read,** and only files already on this machine: no token, no request.
+  They do put commands and replies on a screen on your desk, so mind who can see it.
 
 ## 🚀 Try it
 
@@ -99,9 +125,10 @@ docker compose up -d --build
 Then connect a machine — requirements, tokens and hooks, step by step:
 [`client/README.md`](client/README.md#installation).
 
-And the screen on the desk, which is the part worth doing: an AX206 USB display, or a Turing-style
-serial panel, plugged into any machine that can reach the server —
-[`panel/README.md`](panel/README.md#installation).
+And the screen on the desk, which is the part worth doing: an AX206 USB display, a Turing-style
+serial panel or a TURZX, plugged into any machine that can reach the server —
+[`panel/README.md`](panel/README.md#installation). The session tiles want a TURZX 9.2" on the
+Windows machine VS Code runs on.
 
 ---
 
@@ -131,6 +158,7 @@ token — does not apply here at all.
 | UI — **Live** and **History** | working |
 | Desk panels over SSE — AX206, Turing rev A and TURZX 5.2" | working |
 | "Claude is waiting for you" alert — toast plus card, and a marker on the panel | working; four card layouts depending on the number of blocks |
+| Session tiles on a TURZX 9.2" — a tile per Claude Code tab in VS Code | working; Windows, local files, undocumented formats |
 
 Diagnostics (events, batches, machines, raw payloads) were deliberately left at `curl` —
 see [docs/API.md](docs/API.md) § 10.
@@ -162,6 +190,17 @@ machine running Claude Code                          server
                                                             └──────────────────────────────┘
 ```
 
+The session tiles take a **second, local path**, and the server has no part in it:
+
+```
+machine running VS Code
+┌──────────────────────────────────────────────────────────────┐
+│ ~/.claude/sessions/*.json       which tabs, since when, busy │
+│ ~/.claude/projects/**/*.jsonl   what each one is doing       │──► panel, session tiles
+│ …/session-status/*.json         what each one waits for      │
+└──────────────────────────────────────────────────────────────┘
+```
+
 **Two containers, not three.** The backend serves the UI statics (the `node` stage in its
 Dockerfile builds them). A separate nginx with `auth_request` hides a trap: `$scheme`
 inside the container is `http` and `$request_uri` carries no prefix — so the return after login
@@ -179,8 +218,9 @@ Approaches tried and rejected:
   cascade, no dollar quotas, no `is_active` and no `severity`.
 - **Server-side poller** — would require holding tokens and **rotating the refresh token**,
   which is exactly what causes account loss.
-- **Parsing local JSONL** — inaccurate; CCUM issue #202 documents a 1.4% vs 12% gap against
-  the server.
+- **Parsing local JSONL** — inaccurate **as a measurement of usage**; CCUM issue #202 documents a
+  1.4% vs 12% gap against the server. The session tiles do read transcripts, for what a session
+  is *doing*.
 - **Calling `/api/oauth/usage` directly** — worked (probe version 2), but required using the
   OAuth token and impersonating `User-Agent: claude-code/…`. Anthropic's terms forbid using
   those tokens *"in any other product, tool, or service"*, with no exception for read-only use.
@@ -236,6 +276,13 @@ panel sits locally**, but **it never reaches the database**: the block clears th
 click "yes", so a table would mean migrations and a row lifecycle for a state that is meant to
 leave no trace behind. Details: [docs/API.md § 3.2](docs/API.md), installation:
 [`client/README.md`](client/README.md#installation).
+
+**The session tiles have no hook of their own.** A hook runs inside somebody's work, on every tool
+call, and the probe's whole budget rests on doing almost nothing there. Everything a tile shows is
+on disk already — a registry of sessions, transcripts appended live — so a thread of the panel
+reads that, at the panel's expense. The price is that none of those formats is documented: a field
+that is not found is left out, and a registry that cannot be read says *no local data*, never *no
+sessions*.
 
 ## Installing the client on a new machine
 
@@ -296,7 +343,7 @@ cd ../frontend && npm run typecheck
 cd ../panel && pytest
 ```
 
-441 backend tests and 466 panel tests, including the normalizer and the write path, which run
+464 backend tests and 1245 panel tests, including the normalizer and the write path, which run
 against a **real payload** from a Max account (`backend/tests/fixtures/usage_max.json`), not an
 invented one. Billing amounts in the fixtures are rescaled; the percentages stayed
 original, so `spend.percent` still agrees with the `used/limit` pair beside it.

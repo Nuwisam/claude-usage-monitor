@@ -219,7 +219,7 @@ Client: `panel/` in this repo, hardware details and diagnostics in `panel/README
 cd <repo>\panel
 python -m panel --list                 # which screens are visible and on what ports
 python -m panel --probe                # test card: colors, bars, descenders
-python -m panel --once                 # one frame of real data, then exit
+python -m panel --once                 # one frame of real data (session tiles: for 10 s), then exit
 .\deploy\install-task.ps1              # venv outside the repo + task on logon
 ```
 
@@ -241,7 +241,10 @@ minutes without anyone touching it. Day to day:
 | want | do |
 |---|---|
 | restart the client | tray icon -> Restart panel |
-| stop drawing, keep the tray | tray icon -> Stop panel (the numbers stay, marked STOPPED) |
+| stop drawing, keep the tray | tray icon -> Stop panel (the numbers stay, marked STOPPED; session tiles become a STOPPED card) |
+| the session tiles say `no local data` | the session registry or a record in it cannot be read, Windows would not say which processes are open tabs, or the reader ended or has not answered for 10 s: `panel.log`, then `panel/README.md`, "Diagnostics" |
+| the session tiles say `No open sessions` with tabs open | the filter refuses every record, usually after a Claude Code update: `panel.log` names the version, `sessions.is_open_tab` the conditions |
+| take the session tiles off | tray icon -> Stop panel **first**, so their screen gets its STOPPED card; then remove the entry from `panel.json` and Start. The other way round the last board stays on the glass with timers that look alive |
 | everything off until the next logon | tray icon -> Quit, or `Stop-ScheduledTask -TaskName 'Claude Panel AX206'` |
 | everything back | `Start-ScheduledTask -TaskName 'Claude Panel AX206'` |
 | the icon is gone | `Set-Content $env:LOCALAPPDATA\claude-usage-monitor\tray.cmd restart`, or `deploy\restart-panel.ps1` |
@@ -252,6 +255,9 @@ probe's `config.json`, because the stream token has a different scope than the i
 Accounts are two named fields (`account_1`, `account_2`), not a list — the screen layout has
 exactly two bands. Each is `{"key": "<uuid>:<orgUuid>", "name": "…"}`; give both a `name` when
 they share an email, or the two band titles read the same.
+
+A screen with `"view": "sessions"` (TURZX 9.2") shows the Claude Code tabs open in VS Code on this
+machine instead, from local files and with no server involved — `panel/README.md`, "Session tiles".
 
 **The handle to the module is exclusive: either the panel or the other program.** As long as
 there is one display, the other program has to give it up. Once a second one is added, both
