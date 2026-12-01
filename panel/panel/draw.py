@@ -5,6 +5,7 @@ for the mockup's `tabular-nums` — the digits have to be tabular BY THEMSELVES.
 Regular is, at every measured size; Segoe UI Light is NOT (its digit 1
 is narrower than its 0), so a large number would jitter on every change.
 """
+import functools
 import math
 
 from PIL import ImageDraw, ImageFont
@@ -54,6 +55,10 @@ def _font(key, names, size):
     return f
 
 
+# Remembered, because a board measures the same strings again every second and that was
+# two thirds of drawing it. Bounded for the clocks, which are a new string each time; five
+# tabs are some 500 strings.
+@functools.lru_cache(maxsize=4096)
 def text_width(text, f):
     return f.getbbox(text)[2] if text else 0
 
