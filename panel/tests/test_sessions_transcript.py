@@ -113,8 +113,15 @@ def test_no_usage_is_unknown_and_not_zero(tmp_path):
     assert t.context is None and t.model is None
 
 
-def test_an_impossible_count_is_not_a_count(tmp_path):
-    t, _ = tail(tmp_path, assistant(text("a"), usage={"input_tokens": 10 ** 400}))
+@pytest.mark.parametrize("part", [10 ** 400, -1, "x", None])
+def test_an_impossible_count_is_not_a_count(tmp_path, part):
+    """Nor is the sum of the others, and the last answer's number is not this one's."""
+    usage = {"input_tokens": 3, "cache_read_input_tokens": part,
+             "cache_creation_input_tokens": 200}
+    t, _ = tail(tmp_path, assistant(text("a")), assistant(text("b"), usage=usage))
+    assert t.context is None
+    del usage["cache_read_input_tokens"]
+    t, _ = tail(tmp_path, assistant(text("b"), usage=usage))
     assert t.context is None
 
 
@@ -152,6 +159,13 @@ def test_the_spacing_of_the_json_does_not_matter(tmp_path):
     rec = json.loads(assistant(text("spaced")))
     t, _ = tail(tmp_path, json.dumps(rec).encode() + b"\n")
     assert t.text == "spaced"
+
+
+def test_a_line_nested_too_deep_is_skipped_like_any_bad_line(tmp_path):
+    deep = b'{"type":"user","toolUseResult":' + b"[" * 100000 + b"]" * 100000 + b"}\n"
+    t, path = tail(tmp_path, assistant(text("before")))
+    add(path, deep, assistant(text("after")))
+    assert t.poll() and t.text == "after" and t.offset == path.stat().st_size
 
 
 def test_the_last_branch_seen_stands_when_a_record_has_none(tmp_path):

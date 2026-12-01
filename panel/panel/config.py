@@ -129,7 +129,7 @@ DEFAULTS = {
         # other: tiles ignore `clock_seconds`, the bands ignore this.
         "seconds": True,
         # After how many minutes of a silent transcript an agent that never reported an
-        # end leaves the list. A JUDGEMENT, not a measurement, like
+        # end leaves the list. A JUDGMENT, not a measurement, like
         # `blocked_debounce_sec`: a killed session leaves agents that say nothing, for
         # ever, and a tile must not wait for them for ever.
         "agent_stale_min": 30,
@@ -218,7 +218,10 @@ class PanelSpec:
     def tag(self):
         """What this panel is called in the log. With more than one screen every
         line has to say which one it is about."""
-        where = self.selector.get("port_path") or self.selector.get("com")
+        # `model` last: it can be all that tells two screens of one driver apart, and
+        # deploy/panel-common.ps1 counts the screens by this string.
+        where = (self.selector.get("port_path") or self.selector.get("com")
+                 or self.selector.get("model"))
         if self.name:
             return "%s %s" % (self.backend, self.name)
         return "%s %s" % (self.backend, where) if where else self.backend

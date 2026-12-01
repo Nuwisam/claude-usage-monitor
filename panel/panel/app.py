@@ -445,11 +445,21 @@ class App:
                    sum(1 for d in drew if d), len(drew))
         return all(drew) if drew else state is not None
 
+    def _stop_boards(self):
+        """The stopped card on every screen of session tiles, for a client run by hand
+        that is about to exit. The bands keep the frame they have: each reading on it
+        carries its age, and a tile has none to carry."""
+        for link in self.panels:
+            key = key_of(link)
+            if key[0] == SESSIONS and not link.send(
+                    self._renderer(key).card(self._stopped_card()), force=True):
+                log().warning("%s: the STOPPED card was not drawn", link.tag)
+
     def _stopped_card(self):
         """The words of a stopped tile board. Local time, like every time on it: the
         tiles run off this machine's clock and not off the server's."""
         at = fmt.from_ms(time.time() * 1000.0)
-        return ["STOPPED", "at %s" % fmt.panel_clock(at, seconds=True, date=True)]
+        return ["STOPPED", fmt.panel_clock(at, seconds=True, date=True)]
 
     def _clock_switches(self):
         """The two config reads behind BOTH clock faces, in one place.
@@ -662,6 +672,10 @@ class App:
                     deadline = self.monotonic()
                     delay = 0
                 self._wait(delay)
+        except KeyboardInterrupt:
+            # A client run by hand: no supervisor covers the tiles it leaves.
+            self._stop_boards()
+            raise
         finally:
             self.stop.set()
             if watcher is not None:
@@ -698,8 +712,11 @@ class App:
             if self.heartbeat is not None:
                 self.heartbeat.beat()
 
-    def run_once(self, wait_sec=30.0):
-        """Connect, wait for the first frame, draw once, exit."""
+    def run_once(self, wait_sec=30.0, hold_sec=tiles.STALE_SEC):
+        """Connect, wait for the first frame, draw once, exit.
+
+        Session tiles stay up for `hold_sec` — as long as a snapshot says anything about
+        now — and then give way to the stopped card: nothing redraws them after this."""
         # Session tiles wait for nothing: one pass over the files, here and now, with no
         # thread. A desk of tiles alone does not wait for a stream it does not show.
         self.watcher = self._build_watcher()
@@ -726,10 +743,21 @@ class App:
         frames = self._frames()
         # Per-panel result, not just the stream's: a run where no screen drew
         # anything used to exit 0 because send()'s answer was thrown away.
-        drew = [(link.tag, link.send(frames[key_of(link)], force=True))
-                for link in self.panels]
-        for link in self.panels:
-            link.close()
+        try:
+            drew = [(link.tag, link.send(frames[key_of(link)], force=True))
+                    for link in self.panels]
+            if any(ok and key_of(link)[0] == SESSIONS
+                   for link, (_, ok) in zip(self.panels, drew)):
+                log().info("session tiles: on the glass for %.0f s, then a STOPPED card",
+                           hold_sec)
+                time.sleep(hold_sec)
+        finally:
+            # Ctrl-C in the wait included.
+            try:
+                self._stop_boards()
+            finally:
+                for link in self.panels:
+                    link.close()
         # One frame comes back, the first screen's — that is the one `--out` writes. With
         # two sizes on the desk a single file cannot show both.
         return got, frames[self._keys()[0]], drew

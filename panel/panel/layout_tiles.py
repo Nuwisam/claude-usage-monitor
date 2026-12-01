@@ -18,7 +18,7 @@ COL_W = (WIDTH - 2 * MARGIN - (COLUMNS - 1) * GAP) // COLUMNS       # 307
 ROW_H = (HEIGHT - 2 * MARGIN - (ROWS - 1) * GAP) // ROWS            # 212
 FULL_H = HEIGHT - 2 * MARGIN                                        # 434
 
-EDGE = 5                # the coloured strip along a tile's top
+EDGE = 5                # the colored strip along a tile's top
 RADIUS = 8
 PAD_X = 16
 GLYPH_W = 24            # the state mark's column

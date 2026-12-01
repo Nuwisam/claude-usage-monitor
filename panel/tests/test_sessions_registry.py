@@ -183,7 +183,7 @@ def test_a_parent_younger_than_its_child_is_a_recycled_number():
 
 def test_an_unanswered_question_is_asked_again():
     table = Table({})
-    assert not table.is_tab(10, "300")
+    assert table.is_tab(10, "300") is None
     table.desk = dict(TAB)
     table.refresh([(10, "300")])
     assert table.is_tab(10, "300")
@@ -208,6 +208,18 @@ def test_alive_compares_the_creation_time():
     assert table.alive(10, "300") and table.alive(10, 300)
     assert not table.alive(10, "301")
     assert not table.alive(11, "300")
+
+
+def test_a_process_that_would_not_answer_is_unknown_only_where_it_could_be_the_tab():
+    desk = dict(TAB)
+    desk[50] = (4, "svchost.exe", 600)
+    table = Table(desk)
+    table._times = lambda pid: (None, None)
+    assert table.alive(10, "300") is None
+    assert table.alive(50, "600") is False and table.alive(11, "300") is False
+    table.desk = {}
+    table.refresh([])
+    assert table.alive(50, "600") is None, "and no table to tell it from"
 
 
 @pytest.mark.skipif(os.name != "nt", reason="Windows only")

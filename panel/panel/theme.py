@@ -72,15 +72,15 @@ TEXT_45_SUNKEN = mix(TEXT, 45, SUNKEN)      # labels in the strip and in the foo
 
 # --- session tiles -------------------------------------------------------------------
 # The web UI's canvas: darker than any tile, so a tile has an edge without an outline.
-# No colour of their own here — everything below is the palette above, or a mix of it.
+# No color of their own here — everything below is the palette above, or a mix of it.
 PAGE = CANVAS
 
 
 class TilePalette:
-    """Every colour one kind of tile is drawn with, mixed for ITS background.
+    """Every color one kind of tile is drawn with, mixed for ITS background.
 
     One object per kind for the reason the `_SURFACE` and `_SUNKEN` constants above are
-    separate: the same percentage over two backgrounds is two colours. A kind brings its
+    separate: the same percentage over two backgrounds is two colors. A kind brings its
     own box too — the box under a permission is not the box under a running command.
     """
 

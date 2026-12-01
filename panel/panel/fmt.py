@@ -274,7 +274,7 @@ def tokens(n):
     """Tokens in a session's window: `312k`, `1.02M`. Empty when not known."""
     if n is None:
         return ""
-    if n >= 1000000:
+    if n >= 999500:                         # from here the thousands would round to 1000k
         return "%.2fM" % (n / 1000000.0)
     return "%dk" % max(1, round(n / 1000.0)) if n > 0 else "0"
 

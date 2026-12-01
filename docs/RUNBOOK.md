@@ -219,7 +219,7 @@ Client: `panel/` in this repo, hardware details and diagnostics in `panel/README
 cd <repo>\panel
 python -m panel --list                 # which screens are visible and on what ports
 python -m panel --probe                # test card: colors, bars, descenders
-python -m panel --once                 # one frame of real data, then exit
+python -m panel --once                 # one frame of real data (session tiles: for 10 s), then exit
 .\deploy\install-task.ps1              # venv outside the repo + task on logon
 ```
 
@@ -242,7 +242,7 @@ minutes without anyone touching it. Day to day:
 |---|---|
 | restart the client | tray icon -> Restart panel |
 | stop drawing, keep the tray | tray icon -> Stop panel (the numbers stay, marked STOPPED; session tiles become a STOPPED card) |
-| the session tiles say `no local data` | the session registry cannot be read or its reader ended: `panel.log`, then `panel/README.md`, "Diagnostics" |
+| the session tiles say `no local data` | the session registry or a record in it cannot be read, Windows would not say which processes are open tabs, or the reader ended or has not answered for 10 s: `panel.log`, then `panel/README.md`, "Diagnostics" |
 | the session tiles say `No open sessions` with tabs open | the filter refuses every record, usually after a Claude Code update: `panel.log` names the version, `sessions.is_open_tab` the conditions |
 | take the session tiles off | tray icon -> Stop panel **first**, so their screen gets its STOPPED card; then remove the entry from `panel.json` and Start. The other way round the last board stays on the glass with timers that look alive |
 | everything off until the next logon | tray icon -> Quit, or `Stop-ScheduledTask -TaskName 'Claude Panel AX206'` |

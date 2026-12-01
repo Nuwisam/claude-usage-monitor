@@ -16,13 +16,13 @@ BASE = {name: value for name, value in re.findall(
 
 
 @pytest.mark.parametrize("name", sorted(BASE))
-def test_every_base_colour_is_the_web_uis(name):
+def test_every_base_color_is_the_web_uis(name):
     token = name.lower().replace("_", "-")
     assert "#%02x%02x%02x" % getattr(theme, name) == CSS.get(token), \
         "%s is not --color-%s" % (name, token)
 
 
-def test_no_colour_is_written_anywhere_else_in_the_panel():
+def test_no_color_is_written_anywhere_else_in_the_panel():
     """Everything else takes a constant. The test card's pure primaries are the one
     exception: they check the glass and are not part of the design."""
     literal = re.compile(r"\(\s*0x[0-9A-Fa-f]{2}\s*,|fill=\(|fill=[\"']|colour=\(|"

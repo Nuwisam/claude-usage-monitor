@@ -326,7 +326,7 @@ def arrow_down_right(d, box, colour):
 
 
 def triangle(d, centre, radius, colour):
-    """The permission mark: an upright triangle, optically centred."""
+    """The permission mark: an upright triangle, optically centered."""
     cx, cy = centre
     h = radius * 0.9
     d.polygon([(cx, cy - h), (cx + radius, cy + h * 0.85), (cx - radius, cy + h * 0.85)],

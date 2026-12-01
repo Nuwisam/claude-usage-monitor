@@ -223,7 +223,8 @@ frontend/   React 18 + Vite + TypeScript, no Tailwind and no charting library
   src/lib/time.ts        stamp/atStamp — the ONLY place the "add the day or not" decision is made
   src/mocks/             VITE_MOCKS=1: states that cannot be triggered against a live deployment
 docs/       API.md (the contract), RUNBOOK.md (operations and diagnostics)
-              PANEL-ALERT-HANDOUT.md + handout/ — the built design for the alert card
+              PANEL-ALERT-HANDOUT.md — the built design for the alert card
+              handout/ — the panel's images: the alert card, the bands, the session tiles
               screenshots/ — the web UI images in README.md, rendered from VITE_MOCKS
 deploy/     Apache vhost template; the secret is substituted at deploy time, NOT in the repo
 ```

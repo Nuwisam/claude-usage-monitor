@@ -21,6 +21,7 @@ LABELS = {
     S.IDLE: "Your turn",
     S.COMPACTING: "Compacting…",
     S.COMPACTED: "Compacted",
+    S.UNKNOWN: "",
 }
 ANSWER_HINT = "Answer in VS Code."
 
@@ -28,6 +29,12 @@ ANSWER_HINT = "Answer in VS Code."
 # in the box.
 THINKING = "Thinking…"
 WORKING = "Working…"
+#: What these two states say when only the registry's status is known.
+REGISTRY_ONLY = {S.WORKING: "Busy…", S.PERMISSION: "Waiting for you"}
+#: A tile's own state, never a session's: a person is waited for, nobody knows with what.
+ASKS = "asks"
+#: The glyph of the states whose glyph is a letter.
+MARKS = {S.QUESTION: "?", ASKS: "!"}
 
 # The permission modes, as short as a foot needs them. An unknown one is shown as written.
 MODES = {"default": "ask", "acceptEdits": "edits", "bypassPermissions": "bypass",
@@ -38,7 +45,7 @@ MODE_MAX = 10
 SHORT_EFFORT = {"medium": "med"}
 EARLIER = "Earlier"
 
-NO_DATA =["no local data", "the session registry cannot be read"]
+NO_DATA =["no local data", "the open sessions cannot be read"]
 STALE = ["no local data", "the session reader stopped answering"]
 BROKEN = ["no local data", "the session tiles could not be drawn - see panel.log"]
 EMPTY = ["No open sessions", "open a Claude Code tab in VS Code"]
@@ -47,10 +54,10 @@ EMPTY = ["No open sessions", "open a Claude Code tab in VS Code"]
 STALE_SEC = 10.0
 
 _PALETTES = {S.PERMISSION: theme.TILE_PERMISSION, S.QUESTION: theme.TILE_ASKING,
-             S.PLAN: theme.TILE_ASKING, S.WORKING: theme.TILE_WORKING,
+             S.PLAN: theme.TILE_ASKING, ASKS: theme.TILE_ASKING, S.WORKING: theme.TILE_WORKING,
              S.AGENTS: theme.TILE_WORKING, S.WAITING: theme.TILE_WORKING,
              S.COMPACTING: theme.TILE_WORKING, S.IDLE: theme.TILE_IDLE,
-             S.COMPACTED: theme.TILE_IDLE}
+             S.COMPACTED: theme.TILE_IDLE, S.UNKNOWN: theme.TILE_IDLE}
 
 
 def verb(tool):
@@ -126,11 +133,18 @@ class TilesState:
         self.lit = lit                      # the bright half of the permission blink
 
 
+def label_of(s):
+    if s.registry_only and s.state in REGISTRY_ONLY:
+        return REGISTRY_ONLY[s.state]
+    return verb(s.tool) if s.state == S.WORKING else LABELS[s.state]
+
+
 def tile_of(s, now_ms, seconds=True, context_warn=0):
     """A session -> its tile. What is not known is left out, never drawn as a zero."""
     sub = " · ".join(p for p in (clean(s.project), clean(s.branch)) if p)
-    t = Tile(s.state, title=clean(s.title) or clean(s.project), sub=sub,
-             label=verb(s.tool) if s.state == S.WORKING else LABELS[s.state],
+    state = ASKS if s.registry_only and s.state == S.PERMISSION else s.state
+    t = Tile(state, title=clean(s.title) or clean(s.project), sub=sub,
+             label=label_of(s),
              clock=(fmt.idle(s.since_ms, now_ms) if s.state in S.RESTING
                     else fmt.running(s.since_ms, now_ms, seconds)),
              model=s.model or "", context=fmt.tokens(s.context),
@@ -144,7 +158,7 @@ def tile_of(s, now_ms, seconds=True, context_warn=0):
     if s.state in (S.PERMISSION, S.WORKING, S.WAITING) and s.tool:
         t.box_tool = clean(tool_label(s.tool))
         t.box_text = clean(s.detail)
-    if s.state == S.PERMISSION:
+    if state == S.PERMISSION:
         t.body = ANSWER_HINT
     elif s.state == S.QUESTION:
         t.body = plain(s.question)
@@ -310,13 +324,13 @@ class TilesRenderer:
             draw.triangle(d, centre, M.GLYPH_R, p.glyph if state.lit else p.glyph_dim)
         elif t.state == S.PLAN:
             draw.steps(d, centre, M.GLYPH_R, p.glyph)
-        elif t.state == S.QUESTION:
-            f = draw.font(M.STATE[0] + 4)
-            d.text((centre[0], draw.baseline_for_centre(f, "?", mid)), "?", font=f,
+        elif t.state in MARKS:
+            f, mark = draw.font(M.STATE[0] + 4), MARKS[t.state]
+            d.text((centre[0], draw.baseline_for_centre(f, mark, mid)), mark, font=f,
                    fill=p.glyph, anchor="ms")
         elif t.state in S.RESTING:
             draw.dot(d, centre, M.GLYPH_R // 2, p.glyph)
-        else:
+        elif t.state != S.UNKNOWN:          # nothing is known, so no glyph either
             draw.spinner(d, centre, M.GLYPH_R, p.glyph, state.phase)
 
         f = draw.font(M.STATE[0])
@@ -342,7 +356,7 @@ class TilesRenderer:
         if t.mode:
             icon = L.CHIP_ICON + 6 if t.mode in draw.MODE_ICONS else 0
             chip = 2 * L.CHIP_PAD + icon + draw.text_width(t.mode, f)
-            # Everything in it is centred on the small letters, which is where the eye puts
+            # Everything in it is centered on the small letters, which is where the eye puts
             # the middle of a lower-case word; the line's own middle is lower or higher
             # with the face.
             # (Their last row of pixels is the one ABOVE the baseline.)
@@ -382,7 +396,7 @@ class TilesRenderer:
         x, y = left + L.BOX_PAD_X, top + L.BOX_PAD_Y
         for i, line in enumerate(lines):
             base = draw.baseline_for_top(f, y, L.BOX_LINE)
-            # The name is drawn apart, in its own colour: two strings, so the second one
+            # The name is drawn apart, in its own color: two strings, so the second one
             # starts where the first one's ADVANCE ends and not where its ink does.
             name = line[:len(t.box_tool)] if i == 0 and line.startswith(t.box_tool) else ""
             draw.text(d, (x, base), name, f, p.box_tool, anchor="ls")

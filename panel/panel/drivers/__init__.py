@@ -29,9 +29,16 @@ fails configuration validation for every entry that sets one.
 `options` is the dict from `device.options_for()` and carries `dll` and `canvas`; a
 driver that needs neither still accepts it, because the caller always passes it.
 
-A driver with more than one model also provides `models()`, the names its `model` key
-takes. `run.pyw:_card` reads it: the card it draws when panel.json is unreadable has no
-selector to go by and must reach every glass.
+A driver with more than one model has `model` among its SELECTOR_KEYS, and then provides
+three more names. None of them is optional:
+
+    models()                the names its `model` key takes. `run.pyw:_card` reads it: the
+                            card it draws when panel.json is unreadable has no selector to
+                            go by and must reach every glass
+    DEFAULT_MODEL           the one a selector without the key means. `config.validate()`
+                            reads it to tell two entries of one screen from two screens
+    model_name(pid)         the name of a listed device, whose Target.handle carries `pid`.
+                            `--list` reads it for the line it prints to paste
 
 The instance an `open_panel()` returns exposes `.caps`, `.open()` (returning self),
 `.write(payload, rect)`, `.set_brightness(level)`, `.reset()` and `.close()`.

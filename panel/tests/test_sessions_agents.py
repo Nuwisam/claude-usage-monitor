@@ -177,11 +177,12 @@ def test_an_old_end_signal_is_about_an_earlier_life(desk):
     assert desk.ids(ended={"a1": (NOW - 60) * 1000.0}) == ["a1"]
 
 
-def test_a_meta_caught_mid_rewrite_keeps_its_last_good_copy(desk):
+@pytest.mark.parametrize("text", ['{"descr', "[" * 100000], ids=["torn", "deep"])
+def test_a_meta_caught_mid_rewrite_keeps_its_last_good_copy(desk, text):
     desk.agent("a1")
     assert desk.ids() == ["a1"]
     meta = desk.dir / "agent-a1.meta.json"
-    meta.write_text('{"descr', encoding="utf-8")
+    meta.write_text(text, encoding="utf-8")
     os.utime(meta, (NOW - 1, NOW - 1))
     assert desk.ids() == ["a1"]
 
@@ -192,6 +193,41 @@ def test_a_quiet_agent_that_speaks_again_is_back(desk):
     assert desk.ids() == []
     os.utime(tp, (NOW - 1, NOW - 1))
     assert desk.ids() == ["a1"]
+
+
+def nested(desk, caller, aid, depth, **kw):
+    desk.agent(aid, requestShape="foreground", spawnDepth=depth, parentAgentId=caller,
+               toolUseId="toolu_" + aid, **kw)
+
+
+def test_a_caller_silent_behind_a_working_agent_is_not_over(desk):
+    """It writes nothing while it waits, however long that takes."""
+    desk.agent("a1", age=40 * 60)
+    nested(desk, "a1", "b1", 2, age=35 * 60)
+    nested(desk, "b1", "c1", 3, age=1)
+    for _ in range(2):
+        assert desk.ids() == ["a1", "b1", "c1"]
+
+
+def test_a_caller_behind_a_silent_agent_goes_stale_with_it(desk):
+    desk.agent("a1", age=40 * 60)
+    nested(desk, "a1", "b1", 2, age=35 * 60)
+    assert desk.ids() == []
+
+
+@pytest.mark.parametrize("over", [dict(stoppedByUser=True), dict(finished=True),
+                                  dict(age=7200)])
+def test_a_caller_that_is_over_takes_its_agent_along(desk, over):
+    desk.agent("a1", **dict(dict(age=40 * 60, meta_age=0), **over))
+    nested(desk, "a1", "b1", 2, age=1)
+    for _ in range(2):
+        assert desk.ids() == []
+
+
+def test_a_caller_that_is_only_not_listed_costs_its_agent_nothing(desk):
+    desk.agent("a1", description=None, toolUseId=None)
+    nested(desk, "a1", "b1", 2, age=1)
+    assert desk.ids() == ["b1"]
 
 
 # -- what is not an agent ------------------------------------------------------
@@ -246,6 +282,16 @@ def test_readers_of_ended_agents_are_let_go(desk):
     desk.agent("a1", finished=True)
     desk.poll()
     assert set(desk.reader._tails) == {"a2"}
+
+
+def test_an_answered_agent_is_not_read_from_scratch_every_second(desk, monkeypatch):
+    desk.agent("a1", requestShape="foreground", calls=["Read"])
+    over = {"toolu_x": NOW * 1000.0}
+    assert desk.ids(answered=over) == []
+    monkeypatch.setattr(S, "read_shared", lambda *a: (_ for _ in ()).throw(AssertionError))
+    assert desk.ids(answered=over) == [] and set(desk.reader._tails) == {"a1"}
+    assert desk.ids(answered=over, now=NOW + 3600) == []
+    assert desk.reader._tails == {}, "until it is silent for long enough"
 
 
 def test_six_hundred_dead_agents_cost_no_file_reads(desk, monkeypatch):

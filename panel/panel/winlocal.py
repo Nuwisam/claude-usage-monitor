@@ -53,6 +53,7 @@ if WINDOWS:
     _QUERY_LIMITED = 0x1000
     _WAIT_TIMEOUT = 0x102
     _SNAP_PROCESS = 0x2
+    _NO_SUCH_PID = 87                       # ERROR_INVALID_PARAMETER
 
 
 def open_shared(path):
@@ -121,7 +122,8 @@ class Processes:
         self._table = None
 
     def alive(self, pid, started):
-        """Whether `pid` runs and is the process the record is about.
+        """Whether `pid` runs and is the process the record is about; None when the
+        kernel would not say.
 
         An OpenProcess that succeeds proves neither: it succeeds on an ended process for
         as long as anyone holds a handle to it, and on an unrelated one that got the
@@ -129,11 +131,18 @@ class Processes:
         decimal text — measured equal to GetProcessTimes to the unit, on 10 records.
         """
         created, running = self._times(pid)
+        if running is None:
+            # A record left behind by a kill names a number that may by now be a process
+            # we may not open, for good. Only one called like a tab can be the tab.
+            table = self._processes()
+            if not table or table.get(pid, (None, ""))[1].lower() == HARNESS:
+                return None
+            return False
         return running and created is not None and str(created) == str(started)
 
     def is_tab(self, pid, started):
         """Whether the nearest ancestor that is an editor or a Claude Code process is an
-        editor.
+        editor; None when that could not be told.
 
         A tab: claude.exe <- Code.exe <- Code.exe. A headless child: claude.exe <- (the
         hook's python) <- claude.exe, and usually with the python already gone, so the
@@ -146,7 +155,7 @@ class Processes:
         if hit is None:
             hit = self._walk(pid)
             if hit is None:
-                return False            # could not be told: asked again next time
+                return None             # could not be told: asked again next time
             self._tab[key] = hit
         return hit
 
@@ -199,16 +208,16 @@ class Processes:
 
     @staticmethod
     def _times(pid):
-        """(creation FILETIME or None, whether it still runs)."""
+        """(creation FILETIME or None, whether it still runs or None if unanswered)."""
         if not WINDOWS:
             return None, False
         h = _k32.OpenProcess(_SYNCHRONIZE | _QUERY_LIMITED, False, pid)
         if not h:
-            return None, False
+            return None, False if C.get_last_error() == _NO_SUCH_PID else None
         try:
             t = [W.FILETIME() for _ in range(4)]
             if not _k32.GetProcessTimes(h, *[C.byref(x) for x in t]):
-                return None, False
+                return None, None
             created = (t[0].dwHighDateTime << 32) | t[0].dwLowDateTime
             return created, _k32.WaitForSingleObject(h, 0) == _WAIT_TIMEOUT
         finally:

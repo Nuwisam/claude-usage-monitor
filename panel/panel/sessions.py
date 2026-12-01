@@ -43,6 +43,8 @@ from .winlocal import Processes, read_shared
 PERMISSION, QUESTION, PLAN = "permission", "question", "plan"
 WORKING, AGENTS, WAITING, IDLE = "working", "agents", "waiting", "idle"
 COMPACTING, COMPACTED = "compacting", "compacted"
+#: The registry says nothing about the tab, or a word nobody here knows.
+UNKNOWN = "unknown"
 #: A tab that waits for a person. Order = which one wins when several blocks are open.
 BLOCKED = (PERMISSION, QUESTION, PLAN)
 #: A tab where nothing happens and nothing is asked.
@@ -52,7 +54,7 @@ RESTING = (IDLE, COMPACTED)
 #: Measured over 1590 removals: whatever else leaves it is followed by a record within a
 #: second, always; a compaction by its boundary, 37 to 90 s later.
 COMPACT_AFTER_SEC = 2.0
-#: Judgement: a removal nothing ever followed must not spin for good. (An Esc is followed
+#: Judgment: a removal nothing ever followed must not spin for good. (An Esc is followed
 #: at once, by the command's own records.)
 COMPACT_MAX_SEC = 600.0
 #: How long past its own timeout a monitor is still believed to run.
@@ -72,6 +74,8 @@ _PATH_KEYS = ("file_path", "path")
 #: Enough for any tile several times over; a heredoc of 200 kB must not be measured
 #: glyph by glyph.
 DETAIL_MAX = 400
+#: The probe's own bound on an entry's `detail`, which it cuts without a mark.
+PROBE_DETAIL_MAX = 120
 TEXT_MAX = 1200
 #: Above this a number in `usage` is not a count of tokens.
 TOKENS_MAX = 10 ** 9
@@ -80,13 +84,13 @@ TOKENS_MAX = 10 ** 9
 #: in place, so a read can land in the middle of it.
 TORN_GRACE_SEC = 10.0
 
-#: Wide, because a background command is announced once, at its start: a panel restarted
-#: later has to reach back to it. Costs 28 ms per session on average, once.
 #: The last calls remembered, and how many of them a tile can use. Across turns: an agent's
 #: end and a message from another session start one each, often without a single call.
 CALLS_KEPT = 16
 HISTORY_MAX = 8
 
+#: Wide, because a background command is announced once, at its start: a panel restarted
+#: later has to reach back to it. Costs 28 ms per session on average, once.
 FIRST_WINDOW = 8 * 1024 * 1024
 WINDOW_GROWTH = 2
 MAX_WINDOW = 16 * 1024 * 1024
@@ -133,6 +137,10 @@ def same_dir(a, b):
 
 
 _projects = {}
+_walks = {}                                 # cwd -> the thread that looks for its name
+#: Judgement: plenty for a disk that is there. Until a slower one answers, the tile carries
+#: the last segment.
+WALK_WAIT_SEC = 0.25
 _WORKTREE = re.compile(r"[\\/]\.claude[\\/]worktrees[\\/]", re.IGNORECASE)
 
 
@@ -158,23 +166,37 @@ def project_name(cwd):
         # one per level: it would hold up every other tile.
         name = os.path.basename(path)
     else:
-        if not os.path.exists(path):
-            return os.path.basename(path) or path   # not remembered: it may come back
-        name, probe = "", path
-        while not name:
-            if os.path.exists(os.path.join(probe, ".git")):
-                name = os.path.basename(probe) or probe
-                break
-            parent = os.path.dirname(probe)
-            if parent == probe:
-                break
-            probe = parent
+        # A mapped letter or a link can lead to such a share too, and does not say so.
+        # So the walk is another thread's, one at a time per path, and is waited for briefly.
+        walk = _walks.get(cwd)
+        if walk is None or not walk.is_alive():
+            walk = _walks[cwd] = threading.Thread(
+                target=_walk, args=(cwd, path), name="project-name", daemon=True)
+            walk.start()
+            walk.join(WALK_WAIT_SEC)
+        return _projects.get(cwd) or os.path.basename(path) or path
     name = name or os.path.basename(path) or path
     _projects[cwd] = name
     return name
 
 
-def detail_of(tool, tool_input, cwd=None):
+def _walk(cwd, path):
+    """Find and remember the name of a path that has to be looked for on the disk."""
+    if not os.path.exists(path):
+        return                              # not remembered: it may come back
+    name, probe = "", path
+    while not name:
+        if os.path.exists(os.path.join(probe, ".git")):
+            name = os.path.basename(probe) or probe
+            break
+        parent = os.path.dirname(probe)
+        if parent == probe:
+            break
+        probe = parent
+    _projects[cwd] = name or os.path.basename(path) or path
+
+
+def detail_of(tool, tool_input, cwd=None, limit=DETAIL_MAX):
     """One line about a call: the probe's rule, plus a path cut down to `cwd`."""
     if not isinstance(tool_input, dict):
         return ""
@@ -185,7 +207,7 @@ def detail_of(tool, tool_input, cwd=None):
         if isinstance(value, str) and value.strip():
             if key in _PATH_KEYS and cwd:
                 value = _relative(value, cwd)
-            return " ".join(value.split())[:DETAIL_MAX]
+            return " ".join(value.split())[:limit]
     return ""
 
 
@@ -291,6 +313,8 @@ class Registry:
         self.monotonic = monotonic
         # file name -> (Record, when it last parsed, what the file looked like then)
         self._good = {}
+        #: Whether the last read met a record it could make nothing of.
+        self.unread = False
 
     def read(self):
         """[Record], or None when the directory itself cannot be read.
@@ -310,6 +334,7 @@ class Registry:
             return None
         now = self.monotonic()
         out, good = [], {}
+        self.unread = False
         for name in sorted(names):
             path, old, rec = os.path.join(self.path, name), self._good.get(name), None
             try:
@@ -328,6 +353,8 @@ class Registry:
                 if old is not None and now - old[1] <= TORN_GRACE_SEC:
                     rec = old[0]
                     good[name] = old
+                else:
+                    self.unread = True
             if rec is not None:
                 out.append(rec)
         self._good = good
@@ -340,6 +367,8 @@ def is_open_tab(rec, processes, outdir, now_ms, min_age_sec):
     `entrypoint` alone says nothing: a `claude -p` started from inside a tab inherits
     `claude-vscode` and registers as interactive. The probe's own `claude -p "/usage"`
     does exactly that about once a minute, with `cwd` in this application's directory.
+
+    None when a process question went unanswered: unknown, and never a no.
     """
     return (rec.entrypoint == "claude-vscode"
             and not same_dir(rec.cwd or ".", outdir)
@@ -446,7 +475,7 @@ class TranscriptTail:
                 continue
             try:
                 rec = json.loads(raw)
-            except ValueError:
+            except (ValueError, RecursionError):        # the second: nested too deep
                 continue
             if isinstance(rec, dict):
                 self._record(rec)
@@ -501,9 +530,10 @@ class TranscriptTail:
                 # identical on every block).
                 parts = [usage.get(k) for k in ("input_tokens", "cache_read_input_tokens",
                                                 "cache_creation_input_tokens")]
-                parts = [p for p in parts if isinstance(p, int) and 0 <= p < TOKENS_MAX]
-                if parts:
-                    self.context = sum(parts)
+                # All three or not known: the sum of some is a smaller window, not this one
+                # (measured: 106000 records, all three on every one).
+                known = all(isinstance(p, int) and 0 <= p < TOKENS_MAX for p in parts)
+                self.context = sum(parts) if known else None
         for block in _blocks(msg):
             if block.get("type") == "text" and str(block.get("text") or "").strip():
                 self.text = " ".join(str(block["text"]).split())[:TEXT_MAX]
@@ -708,15 +738,35 @@ class AgentReader:
         session's own calls that got a result, as `ended` is its agents that reported.
         """
         files = self._list()
-        found = {}
-        for aid, (meta_path, meta_st) in files.items():
-            hit = self._one(aid, meta_path, meta_st, started_ms, ended, now_ms, stale_ms)
-            if hit is not None:
+        found, over = {}, set()
+
+        def ask(aid, silence_ms):
+            hit = self._one(aid, *files[aid], started_ms, ended, now_ms, silence_ms)
+            if hit:
                 found[aid] = hit
-        self._drop_answered(found, files, answered or {})
+            elif hit is False:
+                over.add(aid)
+            return hit
+        for aid in files:
+            ask(aid, stale_ms)
+        # A caller writes nothing while it waits for a foreground agent, so its own silence
+        # says nothing: the agent that works is the proof that its caller does.
+        for _, meta, _ in list(found.values()):
+            while meta.get("requestShape") == "foreground":
+                parent = meta.get("parentAgentId")
+                if parent not in files or parent in found or parent in over:
+                    break
+                self._quiet.pop(parent, None)
+                hit = ask(parent, math.inf)
+                if not hit:
+                    break
+                meta = hit[1]
+        # Every agent read in this pass, those dropped below included: one that was only
+        # answered is read again in the next, and a new tail starts with up to 1 MB of it.
+        read = set(found)
+        self._drop_answered(found, over, answered or {})
         out = [agent for agent, _, _ in found.values()]
-        live = set(found)
-        for aid in [a for a in self._tails if a not in live]:
+        for aid in [a for a in self._tails if a not in read]:
             del self._tails[aid]
         for cache in (self._meta, self._quiet):
             for aid in [a for a in cache if a not in files]:
@@ -725,8 +775,9 @@ class AgentReader:
         out.sort(key=lambda a: (a.depth, a.created_ms, a.id))
         return out
 
-    def _drop_answered(self, found, files, answered):
-        """Foreground agents whose caller got its answer, or is over itself.
+    def _drop_answered(self, found, over, answered):
+        """Foreground agents whose caller got its answer, or is `over` itself — known to
+        be, not merely unlisted.
 
         An Esc leaves exactly this behind: a result in the caller's transcript and nothing
         in the agent's meta, ever. Only foreground ones — a background call is answered at
@@ -738,7 +789,7 @@ class AgentReader:
                 if meta.get("requestShape") != "foreground":
                     continue
                 parent = meta.get("parentAgentId")
-                if parent in files and parent not in found:
+                if parent in over:
                     gone.append(aid)
                     continue
                 tail = self._tails.get(parent)
@@ -751,6 +802,7 @@ class AgentReader:
                 return
             for aid in gone:
                 del found[aid]
+            over.update(gone)
 
     def _list(self):
         out, dirs = {}, [self.path]
@@ -773,6 +825,8 @@ class AgentReader:
         return out
 
     def _one(self, aid, meta_path, meta_st, started_ms, ended, now_ms, stale_ms):
+        """(Agent, its meta, when it last wrote), False when it is known to be over, None
+        when it is not listed for another reason: too long silent, or not an agent."""
         mono = self.monotonic()
         if self._quiet.get(aid, 0.0) > mono:
             return None
@@ -784,25 +838,25 @@ class AgentReader:
         except OSError:
             tst = None
         if tst is None and aid in self._seen:
-            return None                     # it was there and is not: gone
+            return False                    # it was there and is not: gone
         if tst is not None:
             self._seen.add(aid)
         last_ms = (tst or meta_st).st_mtime * 1000.0
         if last_ms < started_ms or now_ms - last_ms > stale_ms:
             self._quiet[aid] = mono + QUIET_RECHECK_SEC
-            return None
+            return False if last_ms < started_ms else None
         meta = self._read_meta(aid, meta_path, meta_st)
         if meta is None or not meta.get("description"):
             # No description: a helper the harness runs for itself, never an agent
             # somebody sent. Measured: none of those ever reports an end either.
             return None
         if meta.get("stoppedByUser"):
-            return None
+            return False
         if (meta.get("finished") is True
                 and last_ms <= meta_st.st_mtime * 1000.0 + FINISH_SLACK_MS):
-            return None
+            return False
         if ended.get(aid, -1.0) >= last_ms - SIGNAL_SLACK_MS:
-            return None
+            return False
         tail = self._tails.get(aid)
         if tail is None:
             tail = self._tails[aid] = TranscriptTail(transcript, AGENT_WINDOW, AGENT_WINDOW)
@@ -823,7 +877,7 @@ class AgentReader:
             return old[1]
         try:
             meta = json.loads(read_shared(path))
-        except (OSError, ValueError):
+        except (OSError, ValueError, RecursionError):
             # Being replaced this very moment. The last good copy stands.
             return old[1] if old is not None else None
         if not isinstance(meta, dict):
@@ -845,12 +899,15 @@ def _created(st):
 class Block:
     """One open entry of the probe's `session-status/`."""
 
-    __slots__ = ("reason", "tool", "detail", "since_ms", "agent")
+    __slots__ = ("reason", "tool", "detail", "cut", "since_ms", "agent")
 
     def __init__(self, reason, tool, detail, since_ms, agent="main"):
         self.reason = reason
         self.tool = tool if isinstance(tool, str) else ""
         self.detail = " ".join(detail.split()) if isinstance(detail, str) else ""
+        # Off the text as written: a cut can fall on a space, which the line above drops.
+        # A detail of exactly that length may be whole; the entry does not say.
+        self.cut = isinstance(detail, str) and len(detail) >= PROBE_DETAIL_MAX
         self.since_ms = since_ms
         self.agent = agent                  # "main", or the agent that is stopped
 
@@ -870,7 +927,7 @@ def read_blocks(path):
             continue
         try:
             raw = json.loads(read_shared(os.path.join(path, name)))
-        except (OSError, ValueError):
+        except (OSError, ValueError, RecursionError):
             continue
         if not isinstance(raw, dict) or raw.get("reason") not in BLOCKED:
             continue
@@ -888,12 +945,12 @@ class Session:
     __slots__ = ("id", "title", "project", "branch", "state", "since_ms", "tool",
                  "detail", "question", "text", "model", "context", "agents",
                  "started_ms", "pid", "commands", "compacted", "mode", "history",
-                 "effort")
+                 "effort", "registry_only")
 
     def __init__(self, id="", title="", project="", branch=None, state=IDLE, since_ms=None,
                  tool=None, detail="", question="", text="", model=None, context=None,
                  agents=(), started_ms=0.0, pid=0, commands=(), compacted=None,
-                 mode=None, history=(), effort=None):
+                 mode=None, history=(), effort=None, registry_only=False):
         self.id = id
         self.title = title
         self.project = project
@@ -914,6 +971,8 @@ class Session:
         self.mode = mode
         self.effort = effort
         self.history = tuple(history)       # (ms, tool, detail), the newest last
+        # No transcript and no block: that it is busy or waiting is known, at what is not.
+        self.registry_only = registry_only
 
 
 def decide(status, status_ms, blocks, pending, agents, over_ms=None, compacting_ms=None,
@@ -925,7 +984,9 @@ def decide(status, status_ms, blocks, pending, agents, over_ms=None, compacting_
       3. there are unfinished agents and the session does nothing but wait for them;
       4. busy, but its turn is over or its calls only wait: waiting;
       5. busy;
-      6. your turn, or "compacted" when that was the last thing that happened.
+      6. "compacted" when that was the last thing that happened;
+      7. idle: your turn;
+      8. no status, or one this code does not know: unknown, and without a time.
 
     `over_ms` is when the transcript's last turn ended. The registry goes on saying "busy"
     after that for as long as anything runs in the background (measured), so the registry
@@ -935,7 +996,20 @@ def decide(status, status_ms, blocks, pending, agents, over_ms=None, compacting_
 
     Rule 3's second half asks for at least one pending call: `all()` over none is true,
     and a busy session that is thinking, with an agent in the background, is just working.
+
+    A permission that was granted leaves its entry behind until the call ends: no hook fires
+    on the answer. The registry does move, from "waiting" back to "busy" once no prompt is
+    left, so a main-agent permission older than a "busy" is answered. The extra second:
+    `since` is cut to whole ones. Older than a "waiting" it is answered when any other
+    entry is not: that other is what the wait is for. With no other it may be the one all
+    the same.
     """
+    def older(b):
+        return b.since_ms is not None and status_ms > b.since_ms + 1000
+
+    if status == "busy" or (status == "waiting" and not all(map(older, blocks))):
+        blocks = [b for b in blocks
+                  if b.reason != PERMISSION or b.agent != "main" or not older(b)]
     if blocks:
         first = min(blocks, key=lambda b: (BLOCKED.index(b.reason),
                                            b.since_ms if b.since_ms is not None else 0.0))
@@ -960,7 +1034,9 @@ def decide(status, status_ms, blocks, pending, agents, over_ms=None, compacting_
         return WORKING, status_ms, None
     if compacted_ms is not None:
         return COMPACTED, max(status_ms, compacted_ms), None
-    return IDLE, status_ms, None
+    if status == "idle":
+        return IDLE, status_ms, None
+    return UNKNOWN, None, None
 
 
 def build(rec, blocks, tail, agents, now_ms=None, look=Look()):
@@ -977,7 +1053,9 @@ def build(rec, blocks, tail, agents, now_ms=None, look=Look()):
     state, since_ms, block = decide(rec.status, rec.status_ms, blocks, pending, agents,
                                     over_ms, compacting, compacted[0] if compacted else None)
     tool, tool_input = tail.current() if tail is not None else (None, None)
-    detail = (detail_of(tool, tool_input, rec.cwd) if state in BLOCKED
+    # One more for a permission, to know a call that was cut from one that just fits.
+    limit = DETAIL_MAX + 1 if state == PERMISSION else DETAIL_MAX
+    detail = (detail_of(tool, tool_input, rec.cwd, limit) if state in BLOCKED
               else gist_of(tool, tool_input, rec.cwd, look))
     question = ""
     if state in BLOCKED:
@@ -987,11 +1065,22 @@ def build(rec, blocks, tail, agents, now_ms=None, look=Look()):
             # and an agent's call is not in this transcript at all. A permission tile
             # showing some other command is worse than one showing half of the right one.
             tool, detail = block.tool, block.detail
+            if state == PERMISSION and block.cut:
+                detail += "…"
             if block.agent == "main" and block.detail:
-                for n, i in reversed(pending):
-                    if n == block.tool and detail_of(n, i).startswith(block.detail):
-                        detail = detail_of(n, i, rec.cwd)
-                        break
+                calls = {detail_of(n, i, rec.cwd, limit) for n, i in pending
+                         if n == block.tool and detail_of(n, i).startswith(block.detail)}
+                # Several that differ: the entry does not say which one it is.
+                if len(calls) == 1:
+                    detail = calls.pop()
+        elif state == PERMISSION and len(pending) > 1:
+            # Nothing names the call that is waited for: only what they all share is known.
+            if any(n != tool for n, _ in pending):
+                tool, detail = None, ""
+            elif any(detail_of(n, i, rec.cwd, limit) != detail for n, i in pending):
+                detail = ""
+        if state == PERMISSION and len(detail) > DETAIL_MAX:
+            detail = detail[:DETAIL_MAX - 1] + "…"
         if state == QUESTION:
             if block is not None:
                 question = detail if block.detail else ""
@@ -1012,14 +1101,17 @@ def build(rec, blocks, tail, agents, now_ms=None, look=Look()):
         compacted=compacted[1:] if state == COMPACTED else None,
         mode=tail.mode if tail is not None else None,
         effort=tail.effort if tail is not None else None,
-        history=tail.history(rec.cwd, look) if tail is not None else ())
+        history=tail.history(rec.cwd, look) if tail is not None else (),
+        registry_only=tail is None and block is None)
 
 
 # --- the watcher ---------------------------------------------------------------------
 
 class Snapshot:
     """What the watcher saw at one instant. `sessions` is None when the registry could
-    not be read — "unknown", which is not the same as none."""
+    not be read, or no record is known to be a tab and for one or more that could not be
+    told, one nothing could be made of included — "unknown", which is not the same as
+    none."""
 
     __slots__ = ("sessions", "at")
 
@@ -1051,9 +1143,11 @@ class Watcher(threading.Thread):
         self.snapshot = None
         self._halt = threading.Event()
         self._tails = {}                    # session id -> TranscriptTail
-        self._agents = {}                   # session id -> AgentReader
+        # A reader remembers verdicts that rest on when its tab started, so two tabs of one
+        # session have one each.
+        self._agents = {}                   # (session id, pid) -> AgentReader
         self._said = set()                  # one log line per kind of trouble
-        self._version = None
+        self._versions = set()              # harness versions already named in the log
 
     def stop(self):
         self._halt.set()
@@ -1071,9 +1165,13 @@ class Watcher(threading.Thread):
             return self.snapshot
         now_ms = self.clock() * 1000.0
         self.processes.refresh((r.pid, str(r.proc_start)) for r in records)
-        tabs = [r for r in records
-                if is_open_tab(r, self.processes, self.outdir, now_ms,
-                               self.settings["min_age_sec"])]
+        told = [(r, is_open_tab(r, self.processes, self.outdir, now_ms,
+                                self.settings["min_age_sec"])) for r in records]
+        tabs = [r for r, is_open in told if is_open]
+        if not tabs and (self.registry.unread
+                         or any(is_open is None for _, is_open in told)):
+            self.snapshot = Snapshot(None, self.monotonic())
+            return self.snapshot
         # The order the tabs were opened in, which is the order on the glass.
         tabs.sort(key=lambda r: (r.started_ms, r.pid))
         blocks = read_blocks(self.status_dir)
@@ -1088,10 +1186,10 @@ class Watcher(threading.Thread):
                 self._once(("session", type(e).__name__),
                            "session tile: %s: %s", type(e).__name__, e)
                 out.append(build(rec, blocks.get(rec.session_id, ()), None, ()))
-        live = {r.session_id for r in tabs}
-        for cache in (self._tails, self._agents):
-            for sid in [s for s in cache if s not in live]:
-                del cache[sid]
+        for cache, live in ((self._tails, {r.session_id for r in tabs}),
+                            (self._agents, {(r.session_id, r.pid) for r in tabs})):
+            for key in [k for k in cache if k not in live]:
+                del cache[key]
         self.snapshot = Snapshot(out, self.monotonic())
         return self.snapshot
 
@@ -1100,10 +1198,11 @@ class Watcher(threading.Thread):
         there = tail is not None and tail.poll()
         agents = ()
         if tail is not None:
-            reader = self._agents.get(rec.session_id)
-            if reader is None:
-                reader = self._agents[rec.session_id] = AgentReader(
-                    os.path.join(tail.path[:-len(".jsonl")], "subagents"), self.monotonic)
+            path = os.path.join(tail.path[:-len(".jsonl")], "subagents")
+            key = (rec.session_id, rec.pid)
+            reader = self._agents.get(key)
+            if reader is None or reader.path != path:
+                reader = self._agents[key] = AgentReader(path, self.monotonic)
             agents = reader.poll(rec.started_ms, tail.ended, now_ms,
                                  self.settings["agent_stale_min"] * 60000.0,
                                  tail.answered)
@@ -1112,11 +1211,10 @@ class Watcher(threading.Thread):
 
     def _tail(self, rec):
         tail = self._tails.get(rec.session_id)
-        if tail is None:
+        if tail is None or not os.path.exists(tail.path):
             path = self._transcript(rec)
-            if path is None:
-                return None
-            tail = self._tails[rec.session_id] = TranscriptTail(path)
+            if path is not None and (tail is None or path != tail.path):
+                tail = self._tails[rec.session_id] = TranscriptTail(path)
         return tail
 
     def _transcript(self, rec):
@@ -1138,10 +1236,12 @@ class Watcher(threading.Thread):
         return None
 
     def _note_version(self, rec):
-        if rec.version and rec.version != self._version:
+        version = str(rec.version or "")
+        if version and version not in self._versions:
             # Undocumented formats: the one line that says which harness they came from.
-            log().info("session tiles: Claude Code %s", rec.version)
-            self._version = rec.version
+            # Once per version: two open tabs can be on two, for as long as both are open.
+            self._versions.add(version)
+            log().info("session tiles: Claude Code %s", version)
 
     def _once(self, key, *args):
         if key not in self._said:

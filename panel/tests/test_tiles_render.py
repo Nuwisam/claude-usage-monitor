@@ -44,6 +44,31 @@ def test_verbs(tool, verb):
     assert words(S.WORKING, tool=tool).label == verb
 
 
+@pytest.mark.parametrize("state,label", [
+    (S.WORKING, "Busy…"), (S.PERMISSION, "Waiting for you"), (S.IDLE, "Your turn")])
+def test_what_only_the_registry_says_is_not_guessed_further(state, label):
+    assert words(state, registry_only=True).label == label
+
+
+@pytest.mark.parametrize("count", [1, 12])
+def test_a_tab_nothing_is_known_about_has_no_word_clock_or_glyph(monkeypatch, count):
+    t = tiles.tile_of(S.Session(id="x", title="T", state=S.UNKNOWN, text="Done."), NOW)
+    assert (t.label, t.clock, t.body, t.box_tool) == ("", "", "", "")
+    for glyph in ("dot", "spinner", "triangle", "steps"):
+        monkeypatch.setattr(draw, glyph, lambda *a: pytest.fail("a glyph"))
+    render(tiles.TilesState([t] * count))
+
+
+def test_a_tab_that_waits_for_nobody_knows_what_is_not_drawn_as_a_permission(monkeypatch):
+    t = words(S.PERMISSION, registry_only=True)
+    assert (t.state, t.body, t.box_tool) == (tiles.ASKS, "", "")
+    assert tiles._PALETTES[t.state] is not tiles._PALETTES[S.PERMISSION]
+    monkeypatch.setattr(draw, "triangle",
+                        lambda *a: (_ for _ in ()).throw(AssertionError("a permission")))
+    for count in (1, 12):
+        render(tiles.TilesState([t] * count))
+
+
 @pytest.mark.parametrize("tokens,warn,full", [
     (800001, 800000, True), (800000, 800000, False), (900000, 0, False),
     (None, 800000, False)])
@@ -132,7 +157,8 @@ def test_idle(s, want):
 
 
 @pytest.mark.parametrize("n,want", [(None, ""), (0, "0"), (12, "1k"), (312400, "312k"),
-                                    (999999, "1000k"), (1021000, "1.02M")])
+                                    (999499, "999k"), (999500, "1.00M"),
+                                    (999999, "1.00M"), (1021000, "1.02M")])
 def test_tokens(n, want):
     assert fmt.tokens(n) == want
 
@@ -176,7 +202,8 @@ def longest(state, full):
 
 
 @pytest.mark.parametrize("state", [S.PERMISSION, S.QUESTION, S.PLAN, S.WORKING, S.AGENTS,
-                                   S.IDLE, S.WAITING, S.COMPACTING, S.COMPACTED])
+                                   S.IDLE, S.WAITING, S.COMPACTING, S.COMPACTED,
+                                   S.UNKNOWN])
 @pytest.mark.parametrize("count", [1, 3, 6, 12])
 def test_the_longest_words_stay_inside_their_padding(state, count):
     full = count <= 6
@@ -447,7 +474,7 @@ def test_a_working_tab_moves_every_second():
                     render(tiles.tiles_state(snap, NOW + 1000, 2.0)))
 
 
-# -- colours -------------------------------------------------------------------
+# -- colors --------------------------------------------------------------------
 
 
 @pytest.mark.parametrize("palette", theme.TILES)
@@ -462,7 +489,7 @@ def test_a_tile_stands_out_from_the_page(palette):
     assert theme.to_rgb565_pair(palette.box) != theme.to_rgb565_pair(palette.bg)
 
 
-def test_the_four_kinds_are_four_colours():
+def test_the_four_kinds_are_four_colors():
     assert len({theme.to_rgb565_pair(p.bg) for p in theme.TILES}) == 4
 
 

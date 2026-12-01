@@ -381,7 +381,7 @@ def test_run_once_on_tiles_alone_waits_for_no_stream(monkeypatch):
     monkeypatch.setattr(app, "_build_watcher", lambda: watcher)
     monkeypatch.setattr(app_mod.stream, "StreamClient",
                         lambda *a, **k: (_ for _ in ()).throw(AssertionError("stream")))
-    got, frame, drew = app.run_once(wait_sec=30)
+    got, frame, drew = app.run_once(wait_sec=30, hold_sec=0)
     assert got is True and drew == [("tiles", True)] and watcher.scans == 1
     assert watcher.started == 0, "one pass here and now, no thread"
 
@@ -391,9 +391,96 @@ def test_run_once_draws_both_views(monkeypatch):
     watcher = app.watcher
     monkeypatch.setattr(app, "_build_watcher", lambda: watcher)
     monkeypatch.setattr(app_mod.stream, "StreamClient", NoStream)
-    got, frame, drew = app.run_once(wait_sec=0)
+    got, frame, drew = app.run_once(wait_sec=0, hold_sec=0)
     assert drew == [("bands", True), ("tiles", True)]
     assert frame.image.size == (480, 320), "the first screen's"
+
+
+def by_hand(monkeypatch, sleep=None):
+    """A mixed desk for a client run by hand, and the stopped cards it drew."""
+    app, bands, tiles, _ = mixed(first_data=1.0)
+    watcher = app.watcher
+    monkeypatch.setattr(app, "_build_watcher", lambda: watcher)
+    monkeypatch.setattr(app_mod.stream, "StreamClient", NoStream)
+    renderer, cards = app._renderer((C.SESSIONS, BOARD)), []
+    real = renderer.card
+    monkeypatch.setattr(renderer, "card", lambda lines: cards.append(real(lines)) or cards[-1])
+    if sleep is not None:
+        monkeypatch.setattr(app_mod.time, "sleep", sleep)
+    return app, bands, tiles, cards
+
+
+def test_run_once_shows_the_board_and_leaves_a_card(monkeypatch):
+    held = []
+    app, bands, tiles, cards = by_hand(
+        monkeypatch, lambda sec: held.append((sec, len(tiles.frames), tiles.closed)))
+    app.run_once(wait_sec=0)
+    assert held == [(10.0, 1, 0)], "the live board is what the owner looks at"
+    assert len(tiles.frames) == 2 and tiles.frames[-1] is cards[0]
+    assert tiles.forced == [True, True] and tiles.closed == 1
+    assert len(bands.frames) == 1, "the bands keep theirs"
+
+
+def test_run_once_holds_nothing_it_did_not_draw(monkeypatch):
+    held = []
+    app, bands, tiles, cards = by_hand(monkeypatch, held.append)
+    tiles.ok = False
+    app.run_once(wait_sec=0)
+    assert held == []
+
+
+def test_an_interrupted_run_once_leaves_a_card(monkeypatch):
+    import pytest
+
+    def interrupt(sec):
+        raise KeyboardInterrupt
+    app, bands, tiles, cards = by_hand(monkeypatch, interrupt)
+    with pytest.raises(KeyboardInterrupt):
+        app.run_once(wait_sec=0)
+    assert tiles.frames[-1] is cards[0] and tiles.closed == 1
+
+
+def test_an_interrupt_over_the_card_still_closes_the_screens(monkeypatch):
+    import pytest
+
+    def interrupt():
+        raise KeyboardInterrupt
+    app, bands, tiles, cards = by_hand(monkeypatch, lambda sec: None)
+    monkeypatch.setattr(app, "_stop_boards", interrupt)
+    with pytest.raises(KeyboardInterrupt):
+        app.run_once(wait_sec=0)
+    assert bands.closed == 1 and tiles.closed == 1
+
+
+def test_an_interrupted_client_leaves_a_card(monkeypatch):
+    import pytest
+
+    def interrupt(delay):
+        raise KeyboardInterrupt
+    app, bands, tiles, cards = by_hand(monkeypatch)
+    monkeypatch.setattr(app, "_wait", interrupt)
+    with pytest.raises(KeyboardInterrupt):
+        app.run()
+    assert len(tiles.frames) == 2 and tiles.frames[-1] is cards[0]
+    assert tiles.closed == 1 and len(bands.frames) == 1
+
+
+def test_an_interrupt_while_the_board_is_drawn_leaves_a_card(monkeypatch):
+    """The other place a Ctrl-C lands: not in a wait but in a blit, on both ways in."""
+    import pytest
+    for start in (lambda app: app.run(), lambda app: app.run_once(wait_sec=0)):
+        app, bands, tiles, cards = by_hand(monkeypatch)
+        real = tiles.send
+
+        def interrupted(frame, force=False):
+            tiles.send = real
+            real(frame, force)
+            raise KeyboardInterrupt
+        tiles.send = interrupted
+        with pytest.raises(KeyboardInterrupt):
+            start(app)
+        assert len(tiles.frames) == 2 and tiles.frames[-1] is cards[0]
+        assert tiles.closed == 1
 
 
 def test_no_screen_of_tiles_means_no_reader():

@@ -61,6 +61,8 @@ def _card(lines, retry_sec=0.0):
     if isinstance(raw.get("libusb_dll"), str):
         safe["libusb_dll"] = raw["libusb_dll"]
     entries = []
+    named = set()           # (backend, model) the entries name for certain
+    unsure = []             # (clean entry, models it may be), where the model is the error
     for entry in (raw.get("panels") or []):
         if not isinstance(entry, dict) or entry.get("backend") not in REGISTRY:
             continue
@@ -82,7 +84,25 @@ def _card(lines, retry_sec=0.0):
         # two known values; anything else means 0 and a visible card, not dark glass.
         if entry.get("rotate") in C.ROTATIONS:
             clean["rotate"] = entry["rotate"]
+        # A model the driver does not know opens nothing, and one left out means the
+        # default glass — which has no tiles, so on an entry that asks for them it is the
+        # wrong one. Neither says which glass the entry is about.
+        models = getattr(mod, "models", tuple)()
+        if models:
+            model = entry.get("model")
+            if model is None and entry.get("view") != C.SESSIONS:
+                model = mod.DEFAULT_MODEL
+            if str(model) not in models:
+                unsure.append((clean, models))
+                continue
+            named.add((clean["backend"], str(model)))
         entries.append(clean)
+    # Such an entry stands for every model that no other entry names; with a position of
+    # its own, for every model at that position. In front, so that a guess which lands on
+    # a screen an entry does name is drawn over by that entry's own card.
+    entries[:0] = [dict(clean, model=m) for clean, models in unsure for m in models
+                   if clean.get("port_path") or clean.get("index") is not None
+                   or (clean["backend"], m) not in named]
     if not entries:
         # Nothing survived — we fall back to today's semantics: no selector, that is
         # "exactly one screen or DeviceNotFound". By taking everything in sight we

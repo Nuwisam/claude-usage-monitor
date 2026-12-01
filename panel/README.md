@@ -19,7 +19,7 @@ python -m panel                          loop (same as what the scheduled task r
 python -m panel --list                   which screens are visible and on what ports
 python -m panel --identify ax206#0       paint a big number on the given screen
 python -m panel --probe [--backend ax206]  test card: colors, bars, descenders, rectangles
-python -m panel --once                   one frame of real data, then exit
+python -m panel --once                   one frame of real data (session tiles: for 10 s), then exit
 ```
 
 One rendered frame goes to **every screen of its view and canvas**, as the same object —
@@ -510,7 +510,8 @@ version: with the network down the bands say so and the tiles go on.
 - **A field that is not known is left out** — rule 4 of `AGENTS.md`. There is no percentage
   of the context at all: the size of the window is written down nowhere on this machine.
 - **A call is cut down to what tells it apart**: a command starts where it does something,
-  a file goes by its name. One that asks for permission is always whole.
+  a file goes by its name. One that asks for permission keeps its start; only its end may
+  be cut, and then it ends in `…`.
 - **Agents come before the background rows**, which stand only when there are no agents,
   and are the session's own, not an agent's. An agent with no tool named is thinking.
 - **The earlier calls fill what room is left**, on full tiles only. They run across turns,
@@ -532,10 +533,18 @@ Decided from the top (`sessions.decide`):
 | 5 | `Working…` | busy, with a call open |
 | 6 | `Thinking…` | busy, with none: the model itself is at work |
 | 7 | `Compacted` | the conversation was compacted and nothing was asked since |
-| 8 | `Your turn` | everything else, with how long ago |
+| 8 | `Your turn` | idle, with how long ago |
+| 9 | no word, glyph or clock | the registry gives no status, or one the panel does not know |
 
 - **Of several blocks** the loudest wins, then the oldest. The permission's triangle blinks
   once a second.
+- **A granted permission is over when the registry says busy again**, from more than a
+  second after the entry, or when it says waiting from then on and a newer entry is what
+  it waits for: no hook fires on the answer, and the entry stays until the call ends. The
+  main agent's only; an agent's stays up until its call ends.
+- **With no transcript to read and no block**, a tile says no more than the registry does:
+  `Busy…` instead of rows 5 and 6, `Waiting for you` with a `!`
+  instead of `Asks permission`.
 - **`Waiting…` needs the transcript**: the registry says busy for as long as a background
   agent runs.
 - **A command in the background does not hold back `Your turn`**: the registry says idle,
@@ -616,8 +625,8 @@ measurement: what such a handle permits and the one thing it does not).
 |---|---|
 | the previous image | the first pass has not finished (a moment after a start) |
 | `No open sessions` | the registry was read and holds no open tab |
-| `no local data` | the registry cannot be read, or the reader has not answered for 10 s |
-| `STOPPED` with a date | Stop or Quit from the tray; never a board with stopped timers |
+| `no local data` | the registry cannot be read, it shows no open tab but holds a record that cannot be read, Windows would not say whether any of its records is an open tab, or the reader has not answered for 10 s |
+| `STOPPED` with a date | Stop or Quit from the tray, Ctrl-C of a client run by hand, or `--once` 10 s after its frame; never a board with stopped timers |
 
 **Known gaps:**
 
@@ -709,10 +718,12 @@ that is at most one frame per tile per minute and not one a minute for all.
   it looks identical to "you stopped working".
 - **A session tile leaves out what it does not know.** No zero, no dash, no
   placeholder: no model, no tokens, no branch means no string there.
-- **The marks on the tiles are vectors** (triangle, list, star, ring of dots), like every
-  other icon here: the faces the panel draws with have no `◌` or `├` worth drawing.
-- **Every colour on a tile is mixed for that tile's background** (`theme.TilePalette`).
-  The same percentage over two backgrounds is two colours, and there are four
+- **The marks on the session tiles are vectors** (triangle, list, star, dot, ring of dots,
+  chevron, and the two of the mode), like every other icon here: the faces the panel draws
+  with have no `◌` or `├` worth drawing. The exceptions are the question's `?` and the `!`
+  of `Waiting for you`, which are characters and are drawn as such.
+- **Every color on a tile is mixed for that tile's background** (`theme.TilePalette`).
+  The same percentage over two backgrounds is two colors, and there are four
   backgrounds and as many boxes.
 - **The timers on the tiles run off this machine's clock**, not off `serverNow`: so do
   the stamps they are counted from.
@@ -910,10 +921,11 @@ an unknown key inside it is an error like everywhere else.
 | `short_paths` | `true` | Read, Write and Edit name the file without its path |
 
 - `seconds` needs `tick_sec` of at most 1; `agent_stale_min` is at least 1, and a
-  judgement, not a measurement.
+  judgment, not a measurement.
 - The two `short_` keys apply to the box and to the earlier calls, and
   `history_descriptions` to the earlier calls alone.
-- **A call that asks for permission is always shown whole**, whatever these say.
+- **A call that asks for permission is shown from its start**, whatever these say; one too
+  long to show ends in `…`.
 
 **One program per screen.** A USB display's interface is claimed by whoever opens it:
 another program drawing on the same screen, even once at logon, either takes it from the
@@ -1034,7 +1046,7 @@ panel every week.
 | "unknown" on both accounts | no frames; check the token and the keys in `panel.json` (a bare `uuid` from before contract v4 is refused by validation) |
 | a hard failure with no trace | `panel.log.fault` (faulthandler — there is no console under `pythonw`) |
 | the 9.2" stays dark or shows somebody else's picture | `panel.log` for the line tagged with its `name`: `panel held by another process` means another program drawing on the same screen |
-| `no local data` on the tiles | the registry (`~/.claude/sessions`, or `$CLAUDE_CONFIG_DIR/sessions`) cannot be read, or the reader thread ended — `panel.log` says `session thread is gone`; under the tray the client restarts by itself |
+| `no local data` on the tiles | the registry (`~/.claude/sessions`, or `$CLAUDE_CONFIG_DIR/sessions`) cannot be read, a record in it cannot (a harness that writes them differently: compare one with `sessions.Record`), Windows would not answer about its processes, or the reader thread ended — `panel.log` says `session thread is gone`; under the tray the client restarts by itself |
 | `No open sessions` with tabs open | the filter says no to every one. The usual reason is a harness that writes `entrypoint` or `procStart` differently: compare a record with `sessions.is_open_tab`; `panel.log` has the harness version |
 | a tab without a tile | is it a terminal session (only VS Code tabs get one), is it younger than `min_age_sec`, is there a 13th |
 | a tile that does not go away | its process still runs: the record alone never keeps a tile |

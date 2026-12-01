@@ -50,6 +50,19 @@ def test_a_stray_backend_inside_device_cannot_flip_the_driver():
     assert spec.backend == "ax206"
 
 
+def test_two_screens_told_apart_by_model_alone_have_two_tags():
+    cfg = base(panels=[{"backend": "turzx-usb"},
+                       {"backend": "turzx-usb", "model": "9.2", "view": "sessions"}])
+    assert cfg.validate() == []
+    assert [s.tag for s in cfg.panels] == ["turzx-usb", "turzx-usb 9.2"]
+
+
+def test_a_port_says_more_than_a_model():
+    spec, = base(panels=[{"backend": "turzx-usb", "model": "9.2", "view": "sessions",
+                          "port_path": "3.2"}]).panels
+    assert spec.tag == "turzx-usb 3.2"
+
+
 def test_device_and_panels_together_is_an_error():
     """Never merged, never one-wins: both were written by someone who meant
     something, and picking would be guessing."""
