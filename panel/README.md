@@ -942,7 +942,7 @@ about any effort above `medium` in every mode except plan.
 - **The keys are permission modes**, spelled as Claude Code writes them, case included:
   `auto`, `plan`, `default`, `acceptEdits`, `bypassPermissions`, `dontAsk`. The words on the
   chip (`ask`, `edits`, `bypass`) are not modes and never match. A name the panel does not
-  know is accepted, so a new mode works without a release, and a misspelt one never
+  know is accepted, so a new mode works without a release, and a misspelled one never
   matches.
 - **`*` is every other mode, and a mode that is not known.** A mode's own entry replaces
   `*` whole, so `"plan": {}` silences plan mode, and `{}` never warns.

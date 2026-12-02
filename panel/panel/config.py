@@ -470,7 +470,7 @@ class Config:
         """`sessions.model_warn`: an object of rules, one per permission mode. Never raises.
 
         The mode names are NOT checked against a list: a mode Claude Code adds tomorrow has
-        to work without a release, and the price is that a misspelt one never matches.
+        to work without a release, and the price is that a misspelled one never matches.
         Stored back as a new dict, normalized: {mode: {"models": tuple of lower-case names,
         and "effort_above" only when there is one}} — a form that passes this check again,
         like every other value validate() converts. A missing threshold is a missing key and
