@@ -323,6 +323,21 @@ def test_an_unknown_key_inside_the_section_is_named():
     ({"context_warn_tokens": "800k"}, "must be a number"),
     ({"min_age_sec": float("inf")}, "finite"),
     ({"min_age_sec": None}, "must be a number"),
+    ({"model_warn": None}, "must be an object"),
+    ({"model_warn": ["fable"]}, "must be an object"),
+    ({"model_warn": {"*": ["fable"]}}, "must be an object"),
+    ({"model_warn": {"": {}}}, "not a permission mode"),
+    ({"model_warn": {" auto": {}}}, "not a permission mode"),
+    ({"model_warn": {"*": {"effort": "high"}}}, "unknown keys"),
+    ({"model_warn": {"*": {"effort_above": "ultra"}}}, "only low"),
+    ({"model_warn": {"*": {"effort_above": None}}}, "only low"),
+    ({"model_warn": {"*": {"effort_above": "Medium"}}}, "only low"),
+    ({"model_warn": {"*": {"models": "fable"}}}, "list of model names"),
+    ({"model_warn": {"*": {"models": None}}}, "list of model names"),
+    ({"model_warn": {"*": {"models": ["fable", " "]}}}, "list of model names"),
+    ({"model_warn": {"*": {"models": [5]}}}, "list of model names"),
+    ({"model_warn": {"*": {"models": ["claude-fable-5-2"]}}}, "the family"),
+    ({"model_warn": {"*": {"models": ["fable5"]}}}, "the family"),
 ])
 def test_bad_values_inside_the_section(section, word):
     ps = problems(panels=[WIDE], sessions=section)
@@ -331,6 +346,33 @@ def test_bad_values_inside_the_section(section, word):
 
 def test_zero_age_is_allowed():
     assert problems(panels=[WIDE], sessions={"min_age_sec": 0}) == []
+
+
+@pytest.mark.parametrize("rules", [None, True, 5, "fable", ["fable"]])
+def test_warning_rules_of_the_wrong_type_build_anyway(rules):
+    """The nested copy in __init__ must not be where such a file falls over."""
+    cfg = base(panels=[WIDE], sessions={"model_warn": rules})
+    assert any(p.startswith("sessions.model_warn") for p in cfg.validate())
+
+
+def test_the_warning_rules_are_stored_ready_to_use():
+    cfg = base(panels=[WIDE], sessions={"model_warn": {
+        "*": {"effort_above": "medium", "models": [" Fable "]}, "plan": {},
+        "someNewMode": {"models": []}}})
+    want = {"*": {"effort_above": "medium", "models": ("fable",)},
+            "plan": {"models": ()}, "someNewMode": {"models": ()}}
+    assert cfg.validate() == [] and cfg.sessions["model_warn"] == want
+    assert cfg.validate() == [] and cfg.sessions["model_warn"] == want, "twice is once"
+
+
+def test_the_warning_rules_are_not_shared_with_the_defaults():
+    a = base(panels=[WIDE])
+    a.sessions["model_warn"]["*"] = {"effort_above": "low", "models": ()}
+    assert C.DEFAULTS["sessions"]["model_warn"] == {}
+    assert base(panels=[WIDE]).sessions["model_warn"] == {}
+    written = {"*": {"models": ["fable"]}}
+    base(panels=[WIDE], sessions={"model_warn": written}).validate()
+    assert written == {"*": {"models": ["fable"]}}, "the file's own dict is not rewritten"
 
 
 def test_a_section_without_a_screen_of_tiles_does_nothing_and_is_fine():

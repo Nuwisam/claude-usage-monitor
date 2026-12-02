@@ -2,7 +2,7 @@
 import pytest
 from PIL import ImageChops, Image
 
-from panel import draw, fmt, layout_tiles as L, sessions as S, theme, tiles
+from panel import config as C, draw, fmt, layout_tiles as L, sessions as S, theme, tiles
 from tests import tile_scenes as scenes
 
 NOW = scenes.NOW_MS
@@ -81,6 +81,71 @@ def test_the_context_past_its_threshold(tokens, warn, full):
 def test_the_accent_of_a_full_context_is_seen_on_every_tile(palette):
     assert theme.to_rgb565_pair(theme.ACCENT) not in (
         theme.to_rgb565_pair(palette.bg), theme.to_rgb565_pair(palette.foot))
+
+
+def rules(raw):
+    """`sessions.model_warn` as the panel gets it: through validation."""
+    cfg = C.Config({"sessions": {"model_warn": raw}})
+    cfg.validate()
+    return cfg.sessions["model_warn"]
+
+
+#: Plan mode on Fable, the work after it on Opus medium.
+OWNER = {"*": {"effort_above": "medium", "models": ["fable"]}, "plan": {}}
+FABLE_IN_AUTO = {"auto": {"models": ["fable"]}}
+
+
+@pytest.mark.parametrize("mode,model,effort,raw,warn", [
+    ("auto", "Fable", "medium", OWNER, True),
+    ("auto", "Opus", "high", OWNER, True),
+    ("auto", "Opus", "xhigh", OWNER, True),
+    ("auto", "Opus", "medium", OWNER, False),
+    ("auto", "Opus", "low", OWNER, False),
+    ("auto", "Opus", None, OWNER, False),
+    ("auto", "Opus", "", OWNER, False),
+    # A plan approved in a session that started in plan mode: no mode is known.
+    (None, "Fable", "xhigh", OWNER, True),
+    (None, "Fable", "xhigh", FABLE_IN_AUTO, False),
+    ("plan", "Fable", "xhigh", OWNER, False),
+    ("plan", "Fable", "xhigh", FABLE_IN_AUTO, False),
+    ("auto", "Opus", "xhigh",
+     {"*": {"effort_above": "medium"}, "auto": {"effort_above": "xhigh"}}, False),
+    ("auto", "Opus", "max", {"*": {"effort_above": "xhigh"}}, True),
+    ("default", "Opus", "xhigh", {"default": {"effort_above": "medium"}}, True),
+    ("default", "Opus", "xhigh", {"ask": {"effort_above": "medium"}}, False),
+    ("auto", "Opus", "ultra", OWNER, True),
+    ("auto", "Opus", "ultra", {"*": {"models": ["fable"]}}, False),
+    ("auto", None, "xhigh", {"*": {"models": ["fable"]}}, False),
+    ("auto", "Fable", "xhigh", {}, False)])
+def test_the_model_warning(mode, model, effort, raw, warn):
+    s = S.Session(id="x", state=S.IDLE, mode=mode, model=model, effort=effort)
+    assert tiles.tile_of(s, NOW, model_warn=rules(raw)).warn is warn
+
+
+def test_no_rules_no_warning():
+    s = S.Session(id="x", state=S.IDLE, mode="auto", model="Fable", effort="max")
+    assert tiles.tile_of(s, NOW).warn is False
+    assert tiles.tiles_state(S.Snapshot([s], scenes.MONO), NOW, scenes.MONO).tiles[0].warn \
+        is False
+
+
+@pytest.mark.parametrize("warn,full", [(False, False), (True, False), (False, True),
+                                       (True, True)])
+def test_the_warning_colors_the_model_and_the_effort_only(monkeypatch, warn, full):
+    t = tiles.tile_of(scenes.session("T", "p", "b", S.IDLE, 5, mode="auto", model="Opus",
+                                     effort="xhigh", context=312000), NOW)
+    t.warn, t.full = warn, full
+    fills = {}
+    real = draw.text
+
+    def spy(d, xy, s, f, fill, anchor=None):
+        fills[s] = fill
+        return real(d, xy, s, f, fill, anchor)
+    monkeypatch.setattr(draw, "text", spy)
+    render(tiles.TilesState([t]))
+    foot = tiles._PALETTES[S.IDLE].foot
+    assert fills["Opus · xhigh · "] == (theme.ACCENT if warn else foot)
+    assert fills["312k"] == (theme.ACCENT if full else foot)
 
 
 def test_waiting_is_neither():
