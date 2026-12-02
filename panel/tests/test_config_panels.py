@@ -336,6 +336,8 @@ def test_an_unknown_key_inside_the_section_is_named():
     ({"model_warn": {"*": {"models": None}}}, "list of model names"),
     ({"model_warn": {"*": {"models": ["fable", " "]}}}, "list of model names"),
     ({"model_warn": {"*": {"models": [5]}}}, "list of model names"),
+    ({"model_warn": {"*": {"models": ["claude-fable-5-2"]}}}, "the family"),
+    ({"model_warn": {"*": {"models": ["fable5"]}}}, "the family"),
 ])
 def test_bad_values_inside_the_section(section, word):
     ps = problems(panels=[WIDE], sessions=section)

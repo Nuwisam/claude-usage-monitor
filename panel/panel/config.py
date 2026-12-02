@@ -508,10 +508,13 @@ class Config:
             models = rule.get("models", [])
             # A bare string would be searched as one: "fable" would match "f". A tuple is
             # what this check stores, and never comes out of JSON.
+            # A session tile knows the family only (sessions.family: letters, no digits or
+            # dashes), so a full id such as "claude-fable-5-2" would never match.
             if not isinstance(models, (list, tuple)) or not all(
-                    isinstance(m, str) and m.strip() for m in models):
+                    isinstance(m, str) and m.strip().isalpha() for m in models):
                 problems.append("%s.models must be a list of model names, e.g. "
-                                "[\"fable\"] (got: %r)" % (where, models))
+                                "[\"fable\"] — the family, never a full id like "
+                                "\"claude-fable-5-2\" (got: %r)" % (where, models))
                 bad = True
                 continue
             out[mode] = {"models": tuple(m.strip().lower() for m in models)}
