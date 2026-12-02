@@ -148,6 +148,12 @@ DEFAULTS = {
         # and neither of them ever for a call that asks for permission.
         "short_commands": True,
         "short_paths": True,
+        # The model and the effort in a session tile's foot turn to the accent when a rule
+        # says so: {permission mode: {"effort_above": "medium", "models": ["fable"]}}. The
+        # mode as Claude Code writes it ("auto", "plan", "default", ...), or "*" for any
+        # mode that has no entry of its own and for a mode that is not known. An entry
+        # replaces "*" whole, so `{}` silences one mode. {} here = never.
+        "model_warn": {},
     },
 }
 
@@ -194,6 +200,12 @@ ROTATIONS = (0, 180)
 # machine's own files). Not chosen by geometry — a canvas says how big, not what about.
 BANDS, SESSIONS = "bands", "sessions"
 VIEWS = (BANDS, SESSIONS)
+
+# The efforts in the order they rise, as the transcripts write them. `effort_above` takes
+# one of them; an effort not in this list is above any of them (tiles.warned).
+EFFORTS = ("low", "medium", "high", "xhigh", "max")
+#: What a `sessions.model_warn` rule may say.
+WARN_KEYS = ("effort_above", "models")
 
 
 class PanelSpec:
@@ -259,6 +271,10 @@ class Config:
             return raw
         out = dict(DEFAULTS["sessions"])
         out.update(raw)
+        # The one nested value: its own copy, or the default `{}` would be shared too. Of
+        # another type it stays as written, for validate() to name.
+        if isinstance(out.get("model_warn"), dict):
+            out["model_warn"] = dict(out["model_warn"])
         return out
 
     def _migrate_panels(self):
@@ -447,6 +463,62 @@ class Config:
                 problems.append("sessions.%s must be >= %s" % (name, low))
             else:
                 section[name] = value
+        self._check_model_warn(section, problems)
+
+    @staticmethod
+    def _check_model_warn(section, problems):
+        """`sessions.model_warn`: an object of rules, one per permission mode. Never raises.
+
+        The mode names are NOT checked against a list: a mode Claude Code adds tomorrow has
+        to work without a release, and the price is that a misspelt one never matches.
+        Stored back as a new dict, normalized: {mode: {"models": tuple of lower-case names,
+        and "effort_above" only when there is one}} — a form that passes this check again,
+        like every other value validate() converts. A missing threshold is a missing key and
+        never None: a `null` written in the file is an error, and the two must not meet.
+        """
+        rules = section.get("model_warn")
+        if not isinstance(rules, dict):
+            problems.append("sessions.model_warn must be an object, e.g. "
+                            "{\"*\": {\"effort_above\": \"medium\"}} (got: %r)" % (rules,))
+            return
+        out, bad = {}, False
+        for mode, rule in rules.items():
+            where = "sessions.model_warn[%r]" % (mode,)
+            if not isinstance(mode, str) or not mode or mode != mode.strip():
+                problems.append("sessions.model_warn: %r is not a permission mode; write it "
+                                "as Claude Code does (\"auto\", \"plan\", \"default\") or \"*\""
+                                % (mode,))
+                bad = True
+                continue
+            if not isinstance(rule, dict):
+                problems.append("%s must be an object, e.g. {\"models\": [\"fable\"]} "
+                                "(got: %r)" % (where, rule))
+                bad = True
+                continue
+            extra = [str(k) for k in rule if k not in WARN_KEYS]
+            if extra:
+                problems.append("%s: unknown keys %s; the allowed ones are: %s"
+                                % (where, ", ".join(sorted(extra)), ", ".join(WARN_KEYS)))
+                bad = True
+            effort = rule.get("effort_above")
+            if "effort_above" in rule and effort not in EFFORTS:
+                problems.append("%s.effort_above=%r — only %s allowed"
+                                % (where, effort, ", ".join(EFFORTS)))
+                bad = True
+            models = rule.get("models", [])
+            # A bare string would be searched as one: "fable" would match "f". A tuple is
+            # what this check stores, and never comes out of JSON.
+            if not isinstance(models, (list, tuple)) or not all(
+                    isinstance(m, str) and m.strip() for m in models):
+                problems.append("%s.models must be a list of model names, e.g. "
+                                "[\"fable\"] (got: %r)" % (where, models))
+                bad = True
+                continue
+            out[mode] = {"models": tuple(m.strip().lower() for m in models)}
+            if "effort_above" in rule:
+                out[mode]["effort_above"] = effort
+        if not bad:
+            section["model_warn"] = out
 
     def _canvas_has_a_layout(self, problems):
         """A canvas nothing can draw is a configuration error, not a drawing problem.

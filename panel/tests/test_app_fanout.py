@@ -330,6 +330,17 @@ def test_the_tiles_do_not_depend_on_the_contract():
     assert app.tiles_screen().message is None and len(tiles.frames) == 1
 
 
+def test_the_model_warning_rules_reach_the_tiles():
+    app, _, _, _ = mixed()
+    s = app.watcher.snapshot.sessions[0]
+    s.model, s.effort = "Fable", "medium"
+    assert app.tiles_screen().tiles[0].warn is False, "by default nothing is warned about"
+    other = cfg(sessions={"model_warn": {"*": {"models": ["Fable"]}}})
+    assert other.validate() == []
+    app.cfg.sessions["model_warn"] = other.sessions["model_warn"]
+    assert app.tiles_screen().tiles[0].warn is True
+
+
 def test_stop_on_a_mixed_desk_marks_both():
     app, bands, tiles, _ = mixed()
     app = fed(app)

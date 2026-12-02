@@ -505,7 +505,7 @@ version: with the network down the bands say so and the tiles go on.
 | background | a row per command or monitor left running, and for how long |
 | text | the question, or the last thing Claude said; after a compaction, the tokens before and after |
 | earlier calls | the session's last calls with their hour, the newest last |
-| foot | the permission mode; the model's family, the effort and the tokens in the window |
+| foot | the permission mode; the model's family, the effort and the tokens in the window; the model and the effort in the accent when a [`model_warn`](#model_warn) rule names them |
 
 - **A field that is not known is left out** — rule 4 of `AGENTS.md`. There is no percentage
   of the context at all: the size of the window is written down nowhere on this machine.
@@ -895,7 +895,11 @@ overwritten when it is updated.
     "context_warn_tokens": 800000,
     "history_descriptions": true,
     "short_commands": true,
-    "short_paths": true
+    "short_paths": true,
+    "model_warn": {
+      "*": {"effort_above": "medium", "models": ["fable"]},
+      "plan": {}
+    }
   }
 }
 ```
@@ -919,6 +923,7 @@ an unknown key inside it is an error like everywhere else.
 | `history_descriptions` | `true` | the earlier calls go by their descriptions; `false` for the commands |
 | `short_commands` | `true` | a command without its leading `cd`, `set -e` and assignments |
 | `short_paths` | `true` | Read, Write and Edit name the file without its path |
+| `model_warn` | `{}` | per permission mode, which model or effort turns to the accent — [below](#model_warn); `{}` for never |
 
 - `seconds` needs `tick_sec` of at most 1; `agent_stale_min` is at least 1, and a
   judgment, not a measurement.
@@ -926,6 +931,34 @@ an unknown key inside it is an error like everywhere else.
   `history_descriptions` to the earlier calls alone.
 - **A call that asks for permission is shown from its start**, whatever these say; one too
   long to show ends in `…`.
+
+#### model_warn
+
+For a session left on the wrong model: a plan made on a large model at a high effort, the
+work after it meant for a smaller one, and the switch forgotten. A rule turns the model and
+the effort in a session tile's foot to the accent; the example above warns about Fable and
+about any effort above `medium` in every mode except plan.
+
+- **The keys are permission modes**, spelled as Claude Code writes them, case included:
+  `auto`, `plan`, `default`, `acceptEdits`, `bypassPermissions`, `dontAsk`. The words on the
+  chip (`ask`, `edits`, `bypass`) are not modes and never match. A name the panel does not
+  know is accepted, so a new mode works without a release, and a misspelt one never
+  matches.
+- **`*` is every other mode, and a mode that is not known.** A mode's own entry replaces
+  `*` whole, so `"plan": {}` silences plan mode, and `{}` never warns.
+- **A rule** says `effort_above` (one of `low`, `medium`, `high`, `xhigh`, `max`: an effort
+  above it warns) and `models` (a list of model families, case ignored), either or both. An
+  effort the panel does not know is above every threshold: nothing shows that it is within
+  the rule.
+- **After a plan is approved, the rule is the one of the mode before the plan**, because
+  that is the mode the session tile shows until the next prompt names one. A session that
+  started in plan mode has no mode before it, so for that whole first turn the mode is not
+  known and `*` answers. A lenient entry for the mode before the plan silences that turn.
+- **The model and the effort are the last answer's.** A model changed in the tab shows, and
+  stops warning, with the first answer it gives.
+- **To take this out**, remove the key from `panel.json` first and only then go back to an
+  older build: an older build rejects the key as unknown and shows the configuration error
+  card instead of the session tiles.
 
 **One program per screen.** A USB display's interface is claimed by whoever opens it:
 another program drawing on the same screen, even once at logon, either takes it from the

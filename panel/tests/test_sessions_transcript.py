@@ -445,6 +445,32 @@ def test_after_a_plan_approved_out_of_nowhere_the_mode_is_not_known(tmp_path):
     assert t.mode is None
 
 
+def test_the_turn_after_such_a_plan_is_warned_about(tmp_path):
+    """What `sessions.model_warn` is for: a plan on Fable xhigh, approved, and the work
+    goes on in the same model. No mode is known in that turn, so `*` has to answer it."""
+    from panel import config, tiles
+    cfg = config.Config({"sessions": {"model_warn": {
+        "*": {"effort_above": "medium", "models": ["fable"]}, "plan": {}}}})
+    cfg.validate()
+
+    def warned(t):
+        return tiles.warned(S.Session(id="x", mode=t.mode, model=S.family(t.model),
+                                      effort=t.effort), cfg.sessions["model_warn"])
+
+    t, path = tail(tmp_path, moded("plan"), assistant(
+        call("1", "ExitPlanMode"), model="claude-fable-5-2", effort="xhigh"))
+    assert t.mode == "plan" and not warned(t)
+    add(path, result("1"))
+    t.poll()
+    assert t.mode is None and warned(t)
+    add(path, assistant(text("a"), model="claude-opus-5-5", effort="xhigh"))
+    t.poll()
+    assert warned(t), "only the model was changed"
+    add(path, assistant(text("b"), model="claude-opus-5-5", effort="medium"))
+    t.poll()
+    assert not warned(t)
+
+
 # -- compaction ----------------------------------------------------------------
 
 

@@ -540,7 +540,8 @@ class App:
         # a server that runs a minute ahead would add a minute to every timer.
         return tiles.tiles_state(snapshot, time.time() * 1000.0, mono,
                                  bool(self.cfg.sessions["seconds"]),
-                                 self.cfg.sessions["context_warn_tokens"])
+                                 self.cfg.sessions["context_warn_tokens"],
+                                 self.cfg.sessions["model_warn"])
 
     def _frames(self, hold=False):
         """One frame per distinct (view, canvas): the bands all from ONE screen state, the

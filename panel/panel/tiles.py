@@ -10,6 +10,7 @@ Words on the glass are English and live in this file, in the two tables below.
 import re
 
 from . import draw, fmt, layout_tiles as L, sessions as S, theme
+from .config import EFFORTS
 from .render import Frame
 
 LABELS = {
@@ -44,6 +45,8 @@ MODE_MAX = 10
 #: 307 px tile to the pixel; a longer model does not.
 SHORT_EFFORT = {"medium": "med"}
 EARLIER = "Earlier"
+#: The `sessions.model_warn` entry for a mode with none of its own, and for no mode known.
+ANY_MODE = "*"
 
 NO_DATA =["no local data", "the open sessions cannot be read"]
 STALE = ["no local data", "the session reader stopped answering"]
@@ -97,11 +100,11 @@ class Tile:
 
     __slots__ = ("state", "title", "sub", "label", "clock", "box_tool", "box_text", "body",
                  "agents", "commands", "model", "context", "full", "mode", "history",
-                 "effort")
+                 "effort", "warn")
 
     def __init__(self, state, title="", sub="", label="", clock="", box_tool="",
                  box_text="", body="", agents=(), commands=(), model="", context="",
-                 full=False, mode="", history=(), effort=""):
+                 full=False, mode="", history=(), effort="", warn=False):
         self.state = state
         self.title = title
         self.sub = sub
@@ -117,6 +120,7 @@ class Tile:
         self.full = full                    # the context is past the owner's threshold
         self.mode = mode
         self.effort = effort
+        self.warn = warn                    # the model or the effort is one a rule names
         self.history = tuple(history)       # (hh:mm, tool, detail), the newest last
 
 
@@ -139,7 +143,31 @@ def label_of(s):
     return verb(s.tool) if s.state == S.WORKING else LABELS[s.state]
 
 
-def tile_of(s, now_ms, seconds=True, context_warn=0):
+def warned(s, rules):
+    """Whether the model or the effort of a session is one its mode's rule warns about.
+
+    `rules` is `sessions.model_warn` as validation leaves it. The rule is the mode's own
+    entry when there is one, even an empty one, else the `*` entry: the mode is often not
+    known at all, through the whole first turn after a plan approved in a session that
+    started in plan mode, and that is the turn the warning is for.
+
+    An effort the list does not know is above every threshold: nothing shows that it is
+    within the rule, and a warning that stays dark is the worse mistake.
+    """
+    if not rules:
+        return False
+    rule = rules[s.mode] if s.mode in rules else rules.get(ANY_MODE)
+    if not rule:
+        return False
+    if s.model and s.model.lower() in rule["models"]:
+        return True
+    above = rule.get("effort_above")
+    if above is None or not s.effort:
+        return False
+    return s.effort not in EFFORTS or EFFORTS.index(s.effort) > EFFORTS.index(above)
+
+
+def tile_of(s, now_ms, seconds=True, context_warn=0, model_warn=None):
     """A session -> its tile. What is not known is left out, never drawn as a zero."""
     sub = " · ".join(p for p in (clean(s.project), clean(s.branch)) if p)
     state = ASKS if s.registry_only and s.state == S.PERMISSION else s.state
@@ -151,7 +179,9 @@ def tile_of(s, now_ms, seconds=True, context_warn=0):
              full=bool(context_warn) and s.context is not None
              and s.context > context_warn,
              mode=MODES.get(s.mode, clean(s.mode)[:MODE_MAX]),
-             effort=clean(s.effort)[:MODE_MAX])
+             effort=clean(s.effort)[:MODE_MAX],
+             # The mode as Claude Code writes it, not the word on the chip.
+             warn=warned(s, model_warn))
     if s.state not in (S.COMPACTING, S.COMPACTED):
         t.history = tuple((fmt.hm_ms(at), clean(tool_label(tool)), clean(detail))
                           for at, tool, detail in s.history)
@@ -199,7 +229,7 @@ def hidden(sessions):
     return {(s.id, s.pid) for s in sorted(sessions, key=rank)[:over]}
 
 
-def tiles_state(snapshot, now_ms, mono, seconds=True, context_warn=0):
+def tiles_state(snapshot, now_ms, mono, seconds=True, context_warn=0, model_warn=None):
     """A snapshot -> a board. None means "keep the glass as it is": there has been no
     snapshot yet and whatever is on it is better than a guess."""
     if snapshot is None:
@@ -219,8 +249,8 @@ def tiles_state(snapshot, now_ms, mono, seconds=True, context_warn=0):
         more = "+%d %s" % (len(gone), "idle" if idle else "more")
     # Both phases come from the clock, not from a frame counter: a lost tick would make a
     # counter drift away from the time (the same reason as the alert card's blink).
-    return TilesState([tile_of(s, now_ms, seconds, context_warn) for s in shown], more=more,
-                      phase=int(mono) if seconds else 2, lit=int(mono) % 2 == 0)
+    return TilesState([tile_of(s, now_ms, seconds, context_warn, model_warn) for s in shown],
+                      more=more, phase=int(mono) if seconds else 2, lit=int(mono) % 2 == 0)
 
 
 # --- drawing -------------------------------------------------------------------------
@@ -343,7 +373,10 @@ class TilesRenderer:
 
     def _foot(self, d, at, M, t, p):
         """The mode on the left; on the right the model, the effort and the tokens, with
-        dots between. Short of room it is the model that gives way."""
+        dots between. Short of room it is the model that gives way.
+
+        The model and the effort are one string in one color, the accent when a rule warns
+        about them; the dot before the tokens is part of it. The tokens have their own."""
         left, top, right = at
         f = draw.font(L.F_FOOT)
         base = draw.baseline_for_top(f, top, M.FOOT_LINE)
@@ -377,8 +410,8 @@ class TilesRenderer:
                 if draw.text_width(t.model, f) <= room:
                     break
             if room > 0:
-                draw.text(d, (x, base), draw.ellipsize(t.model, f, room) + tail, f, p.foot,
-                          anchor="rs")
+                draw.text(d, (x, base), draw.ellipsize(t.model, f, room) + tail, f,
+                          theme.ACCENT if t.warn else p.foot, anchor="rs")
 
     def _box(self, d, at, M, t, p):
         """The command: the tool's name, then what it was asked, in a fixed-width face."""
