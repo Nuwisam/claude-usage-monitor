@@ -24,5 +24,6 @@ docs/
 scripts/
 deploy/
 client/
+mod/
 backend/tests/
 *.md

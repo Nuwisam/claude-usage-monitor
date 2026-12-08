@@ -222,6 +222,9 @@ frontend/   React 18 + Vite + TypeScript, no Tailwind and no charting library
   src/lib/freshness.ts   state -> appearance; the ONLY place this decision is made (rule 4 in pixels)
   src/lib/time.ts        stamp/atStamp — the ONLY place the "add the day or not" decision is made
   src/mocks/             VITE_MOCKS=1: states that cannot be triggered against a live deployment
+mod/        `usage-limits`, a Claude Code mod: the limits above the prompt and in the status
+              line of a Claude Code tab; an overlay over the probe's local log, it
+              measures and sends nothing — see `mod/README.md`
 docs/       API.md (the contract), RUNBOOK.md (operations and diagnostics)
               PANEL-ALERT-HANDOUT.md — the built design for the alert card
               handout/ — the panel's images: the alert card, the bands, the session tiles
@@ -243,6 +246,7 @@ that cannot be triggered against a live deployment. Variants via `?mock=states`.
 cd backend && pytest                     # env vars are set by tests/conftest.py
 cd ../frontend && npm run typecheck      # the contract is typed, use it
 cd ../panel && pytest
+cd .. && claude plugin validate mod && claude plugin test mod
 ```
 
 `tests/conftest.py` sets `AUTH_MODE`, `DATABASE_URL`, `INGEST_TOKENS` and `ALLOWED_EMAILS`
@@ -297,7 +301,9 @@ unanswered.
 - **`statusLine` does not work in the VS Code extension** — it's a CLI/TUI feature. Don't try
   going back to that idea. Issue
   [#55643](https://github.com/anthropics/claude-code/issues/55643) was closed as
-  `not_planned` (by the inactivity bot), so this will not fix itself.
+  `not_planned` (by the inactivity bot), so this will not fix itself. What does draw there is a
+  mod: `mod/` puts its line up with `$.ui.status` and its rows with an `AbovePrompt` render
+  hook — the plugin API, not the `statusLine` setting.
 - **`claude -p "/usage"` does NOT use up quota, but `claude -p "whatever else"` does.**
   `/usage` is registered twice, and the `supportsNonInteractive` variant returns
   `{type:"text"}`, which sets `shouldQuery=false` — measured `num_turns=0`,

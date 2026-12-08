@@ -29,6 +29,10 @@ tmp/
 # Local compose override (networks and ports specific to a single deployment).
 docker-compose.override.yml
 
+# What Claude Code lays beside a mod each time it loads it: its API's types and a tsconfig.
+mod/.claude-plugin/types/
+mod/tsconfig.json
+
 # Artifacts of `pip install -e` and local tool configuration.
 *.egg-info/
 .claude/

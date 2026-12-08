@@ -66,6 +66,13 @@ you go looking for it.
 All of it is read from files already on the machine; none of it goes anywhere. Up close:
 [`panel/README.md`](panel/README.md#session-tiles).
 
+## 🧩 And right above the prompt
+
+No panel on the desk? A Claude Code mod puts the same windows where you type: a row each above
+the prompt — the session, the week, a week per model — with its percent, a bar and the reset,
+and one line under it ending in how old the reading is. It reads what the probe already wrote
+on the machine and sends nothing anywhere. Details: [`mod/README.md`](mod/README.md).
+
 ## 🌐 A web UI, for when you want the detail
 
 ![The Live view: two accounts, the current session, the cascade and the remaining windows](docs/screenshots/live.png)
