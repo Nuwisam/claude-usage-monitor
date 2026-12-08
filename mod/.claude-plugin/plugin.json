@@ -1,0 +1,16 @@
+{
+  "name": "usage-limits",
+  "version": "0.1.0",
+  "description": "Shows the usage-limit windows the local probe last measured, above the prompt and in the status line",
+  "license": "MIT",
+  "types": "./types/index.d.ts",
+  "userConfig": {
+    "appearance": {
+      "type": "string",
+      "title": "Appearance",
+      "description": "The editor theme the band's colours are tuned for",
+      "options": ["dark", "light"],
+      "default": "dark"
+    }
+  }
+}
