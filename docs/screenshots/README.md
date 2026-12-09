@@ -8,7 +8,7 @@ frame carries account addresses, project names and machine names.
 |---|---|---|
 | [`mod-standalone.png`](mod-standalone.png) | The mod standalone: the 5-hour session and the week from Claude Code itself | a VS Code tab, invented numbers |
 | [`mod-monitor.png`](mod-monitor.png) | The mod over the monitor's probe: the session, the week and one model's week | a VS Code tab, invented numbers |
-| [`mod-limit.png`](mod-limit.png) | A used-up window: the session past 100% | a VS Code tab, invented numbers |
+| [`mod-limit.png`](mod-limit.png) | A used-up window: the session at 100% | a VS Code tab, invented numbers |
 | [`live.png`](live.png) | Live: two accounts, the session hero, the cascade, the remaining windows | `/` (default mock) |
 | [`live-credits.png`](live-credits.png) | The cascade after the weekly pool runs out: credits, and credits withdrawn by the organization | `/?mock=credits` |
 | [`history.png`](history.png) | History: one series across all accounts, reset boundaries, and both kinds of gap | `/history` |

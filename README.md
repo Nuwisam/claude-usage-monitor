@@ -42,7 +42,7 @@ the mod shows it; otherwise it shows what Claude Code reports.
 The probe needs no server: with no configuration it measures and keeps its log on the machine,
 nothing more. Installing it: [`client/README.md`](client/README.md#installation).
 
-![A used-up window: the 5-hour session at 101%, its number in the accent colour and its bar full, an hour to its reset](docs/screenshots/mod-limit.png)
+![A used-up window: the 5-hour session at 100%, its number in the accent colour and its bar full, an hour to its reset](docs/screenshots/mod-limit.png)
 
 ## 🖥️ And the monitor, for every account and machine
 
