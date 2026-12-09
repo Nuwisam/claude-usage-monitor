@@ -1,0 +1,6 @@
+{
+  "name": "usage-monitor",
+  "description": "Your Claude usage limits above the prompt in Claude Code",
+  "owner": { "name": "Nuwisam" },
+  "plugins": [{ "name": "usage-limits", "source": "./mod" }]
+}

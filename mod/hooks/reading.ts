@@ -189,3 +189,34 @@ export function rowsOf(record: ProbeRecord): Row[] {
     .sort((a, b) => (RANK[a.kind] ?? 2) - (RANK[b.kind] ?? 2) || a.index - b.index)
     .map(({ index: _index, ...row }) => row)
 }
+
+/** One window as the engine reports it (`$.session.usage().rateLimits`). */
+export type EngineWindow = { kind: string; percentUsed: number; resetsAt?: string }
+
+const ENGINE_RANK: Record<string, number> = { five_hour: 0, seven_day: 1 }
+const ENGINE_LABEL: Record<string, string> = { five_hour: 'Session (5 h)', seven_day: 'Week' }
+
+/**
+ * The windows the engine took from the session's last API response: the standalone mode,
+ * with no probe on the machine. `spend_limit` is a gateway's estimate of spend, which this
+ * overlay does not show; any other kind keeps its own name (AGENTS.md rule 5).
+ *
+ * `at` is when that response came, or null when nobody knows. Not covered, so a boundary that
+ * passed reads `reset has passed`: a response after it would have carried the next one.
+ */
+export function rowsOfEngine(windows: readonly EngineWindow[], at: number | null): Row[] {
+  return windows
+    .map((window, index) => ({ window, index }))
+    .filter(({ window }) => window.kind !== 'spend_limit')
+    .sort((a, b) => (ENGINE_RANK[a.window.kind] ?? 2) - (ENGINE_RANK[b.window.kind] ?? 2) || a.index - b.index)
+    .map(({ window }) => ({
+      key: `engine|${window.kind}`,
+      kind: window.kind,
+      label: ENGINE_LABEL[window.kind] ?? window.kind,
+      isSession: window.kind === 'five_hour',
+      percent: Number.isFinite(window.percentUsed) ? window.percentUsed : null,
+      resetsAt: ms(window.resetsAt),
+      readAt: at,
+      isCovered: false,
+    }))
+}

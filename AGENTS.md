@@ -223,12 +223,16 @@ frontend/   React 18 + Vite + TypeScript, no Tailwind and no charting library
   src/lib/time.ts        stamp/atStamp — the ONLY place the "add the day or not" decision is made
   src/mocks/             VITE_MOCKS=1: states that cannot be triggered against a live deployment
 mod/        `usage-limits`, a Claude Code mod: the limits above the prompt and in the status
-              line of a Claude Code tab; an overlay over the probe's local log, it
-              measures and sends nothing — see `mod/README.md`
+              line of a Claude Code tab. Two modes, picked by what is on the machine:
+              standalone, the windows Claude Code itself reports; with the probe, an
+              overlay over its local log. It measures and sends nothing — see `mod/README.md`
+.claude-plugin/marketplace.json — lists `mod/`, so `/plugin install usage-limits
+              --marketplace <owner>/<repo>` installs it from this repository
 docs/       API.md (the contract), RUNBOOK.md (operations and diagnostics)
               PANEL-ALERT-HANDOUT.md — the built design for the alert card
               handout/ — the panel's images: the alert card, the bands, the session tiles
-              screenshots/ — the web UI images in README.md, rendered from VITE_MOCKS
+              screenshots/ — README.md's images: the web UI rendered from VITE_MOCKS, and
+                the mod captured from a VS Code tab fed invented numbers
 deploy/     Apache vhost template; the secret is substituted at deploy time, NOT in the repo
 ```
 

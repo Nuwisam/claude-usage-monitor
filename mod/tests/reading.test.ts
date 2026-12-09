@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'claude-code/testing'
 
-import { pairFromConfig, pickRecord, rowsOf } from '../hooks/reading'
+import { pairFromConfig, pickRecord, rowsOf, rowsOfEngine } from '../hooks/reading'
 import type { ProbeRecord } from '../hooks/reading'
 import { DAY, HOUR, ME, MIN, NOW, OTHER, config, record, session, skipLine, weekAll, weekModel } from './fixtures'
 
@@ -123,5 +123,32 @@ describe('rows', () => {
     const rows = rowsOf(parse(record({ freshAgo: null, capturedAgo: HOUR })))
 
     expect(rows.every(row => !row.isCovered && row.readAt === NOW - HOUR)).toBe(true)
+  })
+})
+
+describe("the engine's windows", () => {
+  test('session first, the week, then any other kind under its own name; no spend estimate', () => {
+    const rows = rowsOfEngine(
+      [
+        { kind: 'spend_limit', percentUsed: 80 },
+        { kind: 'seven_day_pool', percentUsed: 3 },
+        { kind: 'seven_day', percentUsed: 27, resetsAt: '2026-12-11T12:00:00Z' },
+        { kind: 'five_hour', percentUsed: 42 },
+      ],
+      NOW,
+    )
+
+    expect(rows.map(row => row.label)).toEqual(['Session (5 h)', 'Week', 'seven_day_pool'])
+    expect(rows.map(row => row.isSession)).toEqual([true, false, false])
+    expect(rows[1]?.resetsAt).toBe(Date.parse('2026-12-11T12:00:00Z'))
+    expect(rows[0]?.resetsAt).toBeNull()
+  })
+
+  test('dated by the reading, or not at all; never covered', () => {
+    const [known] = rowsOfEngine([{ kind: 'seven_day', percentUsed: 27 }], NOW - MIN)
+    const [unknown] = rowsOfEngine([{ kind: 'seven_day', percentUsed: 27 }], null)
+
+    expect([known?.readAt, unknown?.readAt]).toEqual([NOW - MIN, null])
+    expect(known?.isCovered).toBe(false)
   })
 })

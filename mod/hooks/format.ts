@@ -63,11 +63,22 @@ export function caption(row: Row, now: number): string {
     return `reset in ${countdown(seconds)}`
   }
 
-  return row.isCovered && row.readAt >= row.resetsAt ? 'reset time unknown' : 'reset has passed'
+  return row.isCovered && row.readAt !== null && row.readAt >= row.resetsAt ? 'reset time unknown' : 'reset has passed'
 }
 
-/** The oldest reading among the rows: the one age the band and the line show. */
-export const oldestOf = (rows: readonly Row[]): number => Math.min(...rows.map(row => row.readAt))
+/** The oldest reading among the rows, the one age the line shows; null when one is unknown. */
+export function oldestOf(rows: readonly Row[]): number | null {
+  const times = rows.map(row => row.readAt)
+
+  return times.some(at => at === null) ? null : Math.min(...(times as number[]))
+}
+
+/** The age the status line ends with. */
+export function ageOf(rows: readonly Row[], now: number): string {
+  const oldest = oldestOf(rows)
+
+  return oldest === null ? 'age unknown' : ago(oldest, now)
+}
 
 export const WAITING = 'waiting for the first limits reading'
 export const OTHER_ACCOUNT = 'no reading for this account yet'
@@ -79,7 +90,7 @@ export const OTHER_ACCOUNT = 'no reading for this account yet'
  */
 export function statusText(rows: readonly Row[], now: number, budget: number): string {
   const tokens = rows.map(row => `${row.label} ${row.percent === null ? 'unknown' : `${pct(row.percent)}%`}`)
-  const age = ago(oldestOf(rows), now)
+  const age = ageOf(rows, now)
   const ahead = rows
     .map((row, index) => ({ row, index }))
     .filter(({ row }) => row.percent !== null && row.resetsAt !== null && secondsTo(row.resetsAt, now) > 0)

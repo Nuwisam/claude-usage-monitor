@@ -1,7 +1,7 @@
 {
   "name": "usage-limits",
-  "version": "0.1.0",
-  "description": "Shows the usage-limit windows the local probe last measured, above the prompt and in the status line",
+  "version": "0.2.0",
+  "description": "Your Claude usage limits above the prompt and in the status line: from Claude Code itself, or from the usage monitor's probe when it runs",
   "license": "MIT",
   "types": "./types/index.d.ts",
   "userConfig": {
