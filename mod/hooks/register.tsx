@@ -4,20 +4,23 @@ import type { EngineInterface, Register, RenderChildren, Timer } from 'claude-co
 import type { Row, View } from '../types'
 import { OTHER_ACCOUNT, WAITING, caption, pct, statusText } from './format'
 import { BAR_THICKNESS, clockSvg, paletteOf } from './palette'
-import type { Pair, ProbeRecord } from './reading'
-import { pairFromConfig, pickRecord, rowsOf } from './reading'
+import type { EngineWindow, Pair, ProbeRecord } from './reading'
+import { pairFromConfig, pickRecord, rowsOf, rowsOfEngine } from './reading'
 
-// An overlay over what the usage probe already measured: it reads the probe's local log
-// and the logged-in account, and sends nothing anywhere (AGENTS.md rule 1). Every read
-// is behind a catch: a failing overlay must never break the session it sits in.
+// Two modes, picked by what is on the machine. With the usage probe installed, an overlay
+// over what it measured: the probe's local log and the logged-in account. Without it, the
+// windows the engine took from this session's last API response. Either way nothing is
+// sent anywhere (AGENTS.md rule 1), and every read is behind a catch: a failing overlay
+// must never break the session it sits in.
 
 const TICK_MS = 30_000
 const TAIL = 64 * 1024
 const DEEP_TAIL = 1024 * 1024
-const WAITING_VIEW: View = { v: 1, kind: 'waiting' }
+const WAITING_VIEW: View = { v: 2, kind: 'waiting' }
 
 const view = atom({ plugin: 'usage-limits', key: 'view' } as const, WAITING_VIEW)
 const nowAt = atom({ plugin: 'usage-limits', key: 'nowAt' } as const, 0)
+const engineAt = atom({ plugin: 'usage-limits', key: 'engineAt' } as const, 0)
 
 // Module state starts over at each reload, and session.start runs again then.
 let timer: Timer | undefined
@@ -106,28 +109,27 @@ async function refreshPair($: EngineInterface): Promise<void> {
   configSeen = found.mtimeMs
 }
 
-/** A tail with no record of this account keeps the one already read. */
-async function refreshRecord($: EngineInterface): Promise<void> {
+type Log = { path: string; size: number; mtimeMs: number }
+
+/** The probe's log, if it is on this machine: its absence is the standalone mode. */
+async function probeLog($: EngineInterface): Promise<Log | null> {
   const path = await logFile($)
   const stat = path === null ? null : await $.fs.stat(path).catch(() => null)
 
-  if (path === null || stat === null) {
-    record = null
-    isOtherAccountSeen = false
-    logSeen = null
+  return path === null || stat === null ? null : { path, size: stat.size, mtimeMs: stat.mtimeMs }
+}
 
-    return
-  }
+/** A tail with no record of this account keeps the one already read. */
+async function refreshRecord($: EngineInterface, log: Log): Promise<void> {
+  const seen = `${log.size}:${log.mtimeMs}`
 
-  const seen = `${stat.size}:${stat.mtimeMs}`
-
-  if (pair === null || seen === logSeen || stat.size === 0) {
+  if (pair === null || seen === logSeen || log.size === 0) {
     return
   }
 
   for (const length of [TAIL, DEEP_TAIL]) {
-    const offset = Math.max(0, stat.size - length)
-    const tail = await $.fs.read(path, { offset, length: stat.size - offset })
+    const offset = Math.max(0, log.size - length)
+    const tail = await $.fs.read(log.path, { offset, length: log.size - offset })
     const pick = pickRecord(tail, offset > 0, pair)
 
     if (pick.record !== null) {
@@ -146,14 +148,31 @@ async function refreshRecord($: EngineInterface): Promise<void> {
   logSeen = seen
 }
 
-function currentView(): View {
-  if (pair !== null && record !== null) {
-    const rows = rowsOf(record)
+/** The engine's windows, read afresh at each tick: a copy kept in state would outlive a /login. */
+async function engineWindows($: EngineInterface): Promise<readonly EngineWindow[]> {
+  const usage = await $.session.usage().catch(() => null)
 
-    return rows.length > 0 ? { v: 1, kind: 'rows', rows } : WAITING_VIEW
+  return usage?.rateLimits ?? []
+}
+
+/**
+ * A probe record of this account wins, however old: its age says what it is worth, and the
+ * rows never swap sources by a threshold. Only without one does the engine speak.
+ */
+function currentView(windows: readonly EngineWindow[], at: number): View {
+  const probeRows = pair !== null && record !== null ? rowsOf(record) : []
+
+  if (probeRows.length > 0) {
+    return { v: 2, kind: 'rows', rows: probeRows }
   }
 
-  return pair !== null && isOtherAccountSeen ? { v: 1, kind: 'other-account' } : WAITING_VIEW
+  const engineRows = rowsOfEngine(windows, at > 0 ? at : null)
+
+  if (engineRows.length > 0) {
+    return { v: 2, kind: 'rows', rows: engineRows }
+  }
+
+  return pair !== null && isOtherAccountSeen ? { v: 2, kind: 'other-account' } : WAITING_VIEW
 }
 
 function lineOf(shown: View, now: number): string {
@@ -166,11 +185,21 @@ function lineOf(shown: View, now: number): string {
 
 async function tick($: EngineInterface): Promise<void> {
   try {
-    await refreshPair($)
-    await refreshRecord($)
+    const log = await probeLog($)
 
+    if (log === null) {
+      // Standalone: no probe, so no file is read at all.
+      record = null
+      isOtherAccountSeen = false
+      logSeen = null
+    } else {
+      await refreshPair($)
+      await refreshRecord($, log)
+    }
+
+    const windows = pair !== null && record !== null ? [] : await engineWindows($)
     const now = await $.clock.now()
-    const shown = currentView()
+    const shown = currentView(windows, await read($, engineAt))
 
     await update($, view, () => shown)
     await update($, nowAt, () => now)
@@ -193,13 +222,29 @@ async function start($: EngineInterface): Promise<void> {
 }
 
 const isView = (v: unknown): v is View =>
-  typeof v === 'object' && v !== null && (v as { v?: unknown }).v === 1
+  typeof v === 'object' && v !== null && (v as { v?: unknown }).v === 2
 
 export const register: Register = (on, options) => {
   appearance = options.appearance
 
   on('session.start', async ($, e, next) => {
     await start($)
+
+    return next(e)
+  }).catch(($, e, next) => next(e))
+
+  // The engine's reading has no time of its own: it is the moment an API response moved the
+  // limits or the cost. A turn with no response (a local command, `!`) moves only the context
+  // and must not make an old reading look new (AGENTS.md rule 4).
+  on('session.measure', async ($, e, next) => {
+    if (timer !== undefined) {
+      if (e.changed.includes('rateLimits') || e.changed.includes('cost')) {
+        const now = await $.clock.now()
+        await update($, engineAt, () => now)
+      }
+
+      await tick($)
+    }
 
     return next(e)
   }).catch(($, e, next) => next(e))

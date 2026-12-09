@@ -63,6 +63,10 @@ describe('the reset caption', () => {
     expect(caption(row({ resetsAt: null }), NOW)).toBe('reset time unknown')
   })
 
+  test('a passed boundary of a reading with no known time has passed', () => {
+    expect(caption(row({ resetsAt: NOW - MIN, readAt: null, isCovered: false }), NOW)).toBe('reset has passed')
+  })
+
   test('the boundary is judged on whole rounded seconds', () => {
     expect(caption(row({ resetsAt: NOW + 400, readAt: NOW - MIN }), NOW)).toBe('reset has passed')
     expect(caption(row({ resetsAt: NOW + 600 }), NOW)).toBe('reset in <1 min')
@@ -84,6 +88,10 @@ describe('the status line', () => {
     expect(statusText(three, NOW, 60)).toBe('Session (5 h) 85% · Week 16% · Fable 18% · 3 min ago')
     expect(statusText(three, NOW, 50)).toBe('Session (5 h) 85% · Week 16% · +1 · 3 min ago')
     expect(statusText(three, NOW, 5)).toBe('Session (5 h) 85% · +2 · 3 min ago')
+  })
+
+  test('a reading with no known time ends in age unknown', () => {
+    expect(statusText([row({ readAt: null })], NOW, 200)).toBe('Week 16% · reset in 4 d 18 h · age unknown')
   })
 
   test('a window with no number says unknown; the age is the oldest reading', () => {

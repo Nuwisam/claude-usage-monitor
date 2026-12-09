@@ -1,16 +1,30 @@
-# Web UI screenshots
+# Screenshots
 
-The images the top of [`README.md`](../../README.md) shows. They are rendered from the **mock
-mode** of the frontend, never from a live deployment — a live one carries real account
-addresses, and text baked into pixels passes every text-level check.
+The images [`README.md`](../../README.md) shows: the mod in a Claude Code tab, and the web UI.
+None comes from real numbers — text baked into pixels passes every text-level check, and a real
+frame carries account addresses, project names and machine names.
 
 | File | What it shows | Source |
 |---|---|---|
+| [`mod-standalone.png`](mod-standalone.png) | The mod standalone: the 5-hour session and the week from Claude Code itself | a VS Code tab, invented numbers |
+| [`mod-monitor.png`](mod-monitor.png) | The mod over the monitor's probe: the session, the week and one model's week | a VS Code tab, invented numbers |
+| [`mod-limit.png`](mod-limit.png) | A used-up window: the session at 100% | a VS Code tab, invented numbers |
 | [`live.png`](live.png) | Live: two accounts, the session hero, the cascade, the remaining windows | `/` (default mock) |
 | [`live-credits.png`](live-credits.png) | The cascade after the weekly pool runs out: credits, and credits withdrawn by the organization | `/?mock=credits` |
 | [`history.png`](history.png) | History: one series across all accounts, reset boundaries, and both kinds of gap | `/history` |
 
-## Regenerate
+## The mod images
+
+They are captures of a real VS Code tab, since nothing renders a Claude Code tab without the
+editor. The numbers are invented: for the capture, the mod in `../../mod/` gets a temporary
+patch that is not in the tree — for `mod-standalone.png`, `engineWindows` in
+`mod/hooks/register.tsx` returns fixed windows and `probeLog` returns `null`; for the other two,
+`configFile` and `logFile` point at a folder holding a `.claude.json` with an invented account
+and a `usage-samples.jsonl` with one invented record of it. The tab is zoomed in (`Ctrl` + `+`)
+so the text is sharp, the capture is cut to the band, the status line and the prompt box, and
+the prompt box holds no project's name. Take the patch out before committing the mod.
+
+## Regenerate the web UI images
 
 `VITE_MOCKS=1` replaces the API layer with `frontend/src/mocks/`; no backend and no database are
 needed. The mock variants are listed at the top of `frontend/src/mocks/status.ts`.

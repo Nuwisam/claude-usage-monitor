@@ -1,8 +1,55 @@
 # Claude Usage Monitor
 
+**Your Claude usage limits right above the prompt in Claude Code.** One command installs it and
+nothing else has to run: the session, the week and when each resets, in the tab you are already
+typing in.
+
+![A Claude Code tab in VS Code: above the prompt, the 5-hour session at 42% and the week at 27%, each with a bar and its reset; under them one status line that ends in the reading's age](docs/screenshots/mod-standalone.png)
+
+## 🧩 Install it
+
+At the prompt of a Claude Code session in a terminal:
+
+```
+/plugin install usage-limits --marketplace Nuwisam/claude-usage-monitor
+```
+
+Or from a shell:
+
+```bash
+claude plugin install usage-limits --marketplace Nuwisam/claude-usage-monitor
+```
+
+Answer `y` to add the marketplace and keep the user scope. From then on it is in every Claude
+Code session you start, the VS Code tabs included; a new tab fills in after its first reply.
+The colours are tuned for a dark editor theme: for a light one, set `appearance` to `light` in
+`/config`. What it reads, and why it sends nothing: [`mod/README.md`](mod/README.md).
+
+## 🔀 Two modes
+
+| | Standalone | With the monitor |
+| --- | --- | --- |
+| What runs | the mod alone | the mod and the monitor's probe |
+| Numbers from | Claude Code itself: the last reply in this tab | the probe's log on this machine |
+| Windows | what Claude Code reports: the 5-hour session, the week | all of them, a model's own week included |
+| How fresh | after each reply in this tab | about a minute after any tool call, in any tab |
+
+Nothing to switch: when the probe's log holds a reading of the account you are signed in to,
+the mod shows it; otherwise it shows what Claude Code reports.
+
+![The same band with the monitor's probe running: the 5-hour session at 63%, the week at 34% and the week of one model, Fable, at 41%](docs/screenshots/mod-monitor.png)
+
+The probe needs no server: with no configuration it measures and keeps its log on the machine,
+nothing more. Installing it: [`client/README.md`](client/README.md#installation).
+
+![A used-up window: the 5-hour session at 100%, its number in the accent colour and its bar full, an hour to its reset](docs/screenshots/mod-limit.png)
+
+## 🖥️ And the monitor, for every account and machine
+
 **Your Claude limit on a small screen next to the monitor.** Always lit, always current — no tab
 to open, no page to refresh, nothing to click. You just glance at it. And on a second screen, if
-you like: what every one of your Claude Code sessions is doing.
+you like: what every one of your Claude Code sessions is doing. The monitor is the rest of this
+repository, and it runs on a server of your own.
 
 ![The desk panel: two accounts, the session, the week, a model's own weekly window, credits, time to reset](docs/handout/bands-no-alert-wide.png)
 
@@ -66,13 +113,6 @@ you go looking for it.
 All of it is read from files already on the machine; none of it goes anywhere. Up close:
 [`panel/README.md`](panel/README.md#session-tiles).
 
-## 🧩 And right above the prompt
-
-No panel on the desk? A Claude Code mod puts the same windows where you type: a row each above
-the prompt — the session, the week, a week per model — with its percent, a bar and the reset,
-and one line under it ending in how old the reading is. It reads what the probe already wrote
-on the machine and sends nothing anywhere. Details: [`mod/README.md`](mod/README.md).
-
 ## 🌐 A web UI, for when you want the detail
 
 ![The Live view: two accounts, the current session, the cascade and the remaining windows](docs/screenshots/live.png)
@@ -108,6 +148,8 @@ legend says which is which.
 
 ## 🔒 Is this safe for my account?
 
+- **The mod only reads.** Standalone, it shows the numbers Claude Code already holds for the
+  session; with the probe, the probe's log on the machine. It sends nothing and uses no token.
 - **Nothing is ever sent to Anthropic's API.** The number is read from Claude Code itself, which
   already knows it.
 - **Your login token is never used to log in anywhere.** It is not sent, not copied, and the
@@ -158,6 +200,7 @@ token — does not apply here at all.
 
 | Piece | State |
 |---|---|
+| Claude Code mod — limits above the prompt, standalone or over the probe | working; seen in VS Code with a dark theme, the rest covered by tests |
 | Probe + hooks (12 events, `async`) | working |
 | Backend + MariaDB in Compose | working |
 | Authorization gate: `none` / `header` / `verify` | working |
